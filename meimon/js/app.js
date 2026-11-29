@@ -6,11 +6,11 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v35';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
-const MAX_NAME = 100, MAX_AREA = 60, MAX_TITLE = 60, MAX_SHOPS = 20000, MAX_KEY = 300, MAX_HOL = 60, MAX_HOURS = 200, MAX_CITY = 20, MAX_GROUP = 30, MAX_YOMI = 60;
+const MAX_NAME = 100, MAX_AREA = 60, MAX_TITLE = 60, MAX_SHOPS = 20000, MAX_KEY = 300, MAX_HOL = 60, MAX_HOURS = 200, MAX_CITY = 20, MAX_GROUP = 30, MAX_YOMI = 60, MAX_YOMI_NAME = 80;
 const SEARCH_CAP = 200, LIST_CHUNK = 60; // 一覧は 60 店ずつ描き、下へ近づいたら足す（一度に何百も描くと、開く・「行った」を押すのが遅い）
 const DEFAULT_TITLE = 'リスト';
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -91,6 +91,7 @@ function cleanPos(s) {
   if (s && typeof s.g === 'string' && s.g.trim()) out.g = cap(s.g.trim(), MAX_GROUP);
   if (s && typeof s.ys === 'string' && s.ys.trim()) out.ys = cap(s.ys.trim(), MAX_YOMI);
   if (s && typeof s.yc === 'string' && s.yc.trim()) out.yc = cap(s.yc.trim(), MAX_YOMI);
+  if (s && typeof s.yn === 'string' && s.yn.trim()) out.yn = cap(s.yn.trim(), MAX_YOMI_NAME);
   if (s && typeof s.o === 'string' && s.o.trim()) out.o = cap(s.o.trim(), MAX_HOURS);
   if (s && typeof s.h === 'string' && s.h.trim()) out.h = cap(s.h.trim(), MAX_HOL);
   const p = s && s.p;
@@ -175,7 +176,7 @@ const isVisited = (l, s) => visited[keyOf(s)] === 1;
 const doneCount = (l) => { let n = 0; for (const s of l.shops) if (isVisited(l, s)) n++; return n; };
 function shopNorm(s) {
   let v = normCache.get(s);
-  if (v == null) { v = norm(s.n + ' ' + s.a) + (s.ys || s.yc ? '\u0000' + norm((s.ys || '') + '\u0000' + (s.yc || '')) : ''); normCache.set(s, v); } // 読み（駅・区・市）も対象。欄をまたいでは一致させない
+  if (v == null) { v = norm(s.n + ' ' + s.a) + (s.ys || s.yc || s.yn ? '\u0000' + norm(s.yn || '') + '\u0000' + norm(s.ys || '') + '\u0000' + norm(s.yc || '') : ''); normCache.set(s, v); } // 読み（駅・区・市）も対象。欄をまたいでは一致させない
   return v;
 }
 
@@ -221,6 +222,9 @@ function parseText(text) {
     const ys = cap((parts[12] || '').trim(), MAX_YOMI), yc = cap((parts[13] || '').trim(), MAX_YOMI);
     if (ys) shop.ys = ys;
     if (yc) shop.yc = yc;
+    // 15 個目の欄: 店名の読み（ひらがな。「すしさいとう」）
+    const yn = cap((parts[14] || '').trim(), MAX_YOMI_NAME);
+    if (yn) shop.yn = yn;
     cur.shops.push(shop);
   }
   return out;
