@@ -6,7 +6,7 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v30';
+const APP_VERSION = 'v31';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
@@ -301,7 +301,7 @@ let homeQ = '';
 
 const app = $('#app');
 function render() {
-  leaveMap();
+  parkMap();
   app.replaceChildren();
   if (view.map) renderMap();
   else if (view.list != null && currentList()) renderDetail();
@@ -824,6 +824,8 @@ function famOf(genre) { for (let i = 0; i < FAMS.length; i++) if (FAMS[i][2].inc
 // 系統の番号（f・fmin）から色へ
 function famColor(prop) { const e = ['match', ['get', prop]]; FAMS.forEach((f, i) => e.push(i, f[1])); e.push(PIN_MIX); return e; }
 let mapObj = null, mapReady = false, mapToken = 0, mapLib = null, lastCam = null, mapPlaces = new Map();
+// 地図はリストへ移っても壊さずに取っておく（開き直すたびに作り直すと、地図の部品・タイルを読み直して遅い）
+let mapBox = null, mapDark = null, mapLost = false, openAfterReady = null;
 let myPos = null, geoWatch = null, meMarker = null; // 現在地（[経度, 緯度]）
 
 const hasCoords = () => lists.some(l => l.shops.some(s => s.p || fixedPos[keyOf(s)]));
@@ -838,6 +840,8 @@ function loadMapLib() {
     els.push(css, js);
     js.onload = () => (window.maplibregl ? res() : rej(new Error('maplibre')));
     js.onerror = () => rej(new Error('maplibre'));
+    // タイルと文字の接続を先に張っておく（部品を読んでいる間に済ませる）
+    for (const o of ['https://tiles.openfreemap.org', 'https://maps.gsi.go.jp']) if (!document.querySelector(`link[rel=preconnect][href="${o}"]`)) document.head.append(h('link', { rel: 'preconnect', href: o, crossorigin: 'anonymous' }));
     document.head.append(css, js);
   }).catch(e => { mapLib = null; for (const x of els) x.remove(); throw e; });
   return mapLib;
@@ -865,17 +869,33 @@ function showOnMap(s) {
   view.map = true;
   render();
 }
-function leaveMap() {
-  mapToken++;
+// 地図の画面を離れる: 現在地の見張りと位置の指定は止めるが、地図そのものは取っておく
+function parkMap() {
   if (document.querySelector('#sheet-root .sheet-wrap.place')) closeSheet();
-  if (mapObj) {
-    try { const c = mapObj.getCenter(); lastCam = { center: [c.lng, c.lat], zoom: mapObj.getZoom() }; } catch {}
-    try { mapObj.remove(); } catch {}
-  }
   stopGeo(); endPick();
-  mapObj = null; mapReady = false; mapPlaces = new Map();
+  if (!mapObj) { mapToken++; return; } // 部品を読んでいる途中なら、その続きは捨てる
+  try { const c = mapObj.getCenter(); lastCam = { center: [c.lng, c.lat], zoom: mapObj.getZoom() }; } catch {}
+}
+function destroyMap() {
+  mapToken++;
+  stopGeo(); endPick();
+  if (mapObj) { try { mapObj.remove(); } catch {} }
+  mapObj = null; mapReady = false; mapPlaces = new Map(); mapBox = null; mapLost = false; openAfterReady = null;
   window.__meimonMap = null;
 }
+// 取っておいた地図を画面に戻す
+function resumeMap() {
+  try { mapObj.resize(); } catch {}
+  refreshPlaces();
+  const focus = pendingFocus; pendingFocus = null;
+  if (focus) {
+    mapObj.jumpTo({ center: focus.center, zoom: 16 });
+    if (mapReady) openPlace(focus.k); else openAfterReady = focus.k;
+  }
+  if (myPos) showMe(false);
+  startGeo(false);
+}
+window.addEventListener('resize', () => { if (view.map && mapObj) { try { mapObj.resize(); } catch {} } });
 
 // 絞り込み後の店を同じ位置ごとにまとめる
 function buildPlaces() {
@@ -916,7 +936,7 @@ function placesData() {
 }
 function refreshPlaces() {
   const fc = placesData();
-  if (mapObj && mapReady) mapObj.getSource('places').setData(fc);
+  if (mapObj && mapReady) for (const id of ['places', 'places-t']) mapObj.getSource(id).setData(fc);
 }
 // 営業中かどうかは時刻で変わるので、地図を開いている間は 5 分おきと前面に戻ったときに丸を作り直す
 setInterval(() => { if (view.map && mapObj && !document.hidden) refreshPlaces(); }, 5 * 60 * 1000);
@@ -924,6 +944,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && vi
 
 function renderMap() {
   if (!hasCoords()) {
+    destroyMap();
     app.append(h('div', { class: 'wrap' }, h('div', { class: 'empty' }, h('p', null, '位置つきの一覧を取り込むと、ここに地図が出ます'),
       h('button', { class: 'btn primary', onclick: () => openSheet(true) }, '一覧を取り込む'))));
     return;
@@ -945,7 +966,11 @@ function renderMap() {
   const paintO = () => { if (chipO) { chipO.className = 'chip' + (view.mo ? ' on' : ''); chipO.setAttribute('aria-pressed', view.mo ? 'true' : 'false'); } };
   paintO();
   if (chipO) chipO.addEventListener('click', () => { view.mo = !view.mo; paintO(); changed(); });
-  const box = h('div', { class: 'mapbox' });
+  // 取っておいた地図があればそのまま使う（明暗が変わった・描画の土台を失ったときは作り直す）
+  const dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  const reuse = !!(mapObj && mapBox && mapDark === dark && !mapLost);
+  if (!reuse) destroyMap();
+  const box = reuse ? mapBox : h('div', { class: 'mapbox' });
   const fail = h('div', { class: 'mapfail', hidden: true });
   app.append(h('div', { class: 'mapview' }, box, fail,
     // 左下: 「近い順の一覧」のボタンと色の説明
@@ -953,7 +978,7 @@ function renderMap() {
       h('button', { class: 'nearbtn', type: 'button', 'aria-label': 'この範囲の店を一覧で', onclick: openInView }, icon('list'), h('span', null, '近い順の一覧')),
       mapLegend()),
     h('div', { class: 'mapbar' }, sel, chipO, chip)));
-  startMap(box, fail);
+  if (reuse) resumeMap(); else startMap(box, fail);
 }
 // 凡例: 系統の色・行った・今日は定休日。タップで畳む（覚える）
 function mapLegend() {
@@ -971,9 +996,10 @@ function startMap(box, fail) {
   fail.hidden = true; fail.replaceChildren();
   loadMapLib().then(() => {
     if (token !== mapToken) return;
-    const fc = placesData();
+    placesData();
     const dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
-    const opt = { container: box, style: baseMapStyle(dark), attributionControl: { compact: true }, dragRotate: false };
+    // 大きさの追従は自分でやる（取っておく間に画面から外すので、勝手に 0×0 に縮めさせない）
+    const opt = { container: box, style: baseMapStyle(dark), attributionControl: { compact: true }, dragRotate: false, trackResize: false };
     const focus = pendingFocus; pendingFocus = null;
     if (focus) { opt.center = focus.center; opt.zoom = 16; }
     else if (lastCam) { opt.center = lastCam.center; opt.zoom = lastCam.zoom; }
@@ -984,14 +1010,19 @@ function startMap(box, fail) {
       opt.fitBoundsOptions = { padding: 40, maxZoom: 13 };
     }
     const map = new maplibregl.Map(opt);
-    mapObj = map; window.__meimonMap = map;
+    mapObj = map; mapBox = box; mapDark = dark; mapLost = false; window.__meimonMap = map;
+    try { localStorage.setItem('meimon.mapUsed', '1'); } catch (e) {}
+    map.on('webglcontextlost', () => { mapLost = true; });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(locateControl(), 'bottom-right');
     startGeo(!lastCam && !focus);
     map.on('error', () => {}); // 文字（グリフ）やタイルが読めなくても地図は止めない
-    map.on('load', () => {
+    // 丸は地図の見た目が決まったらすぐ出す（load はタイルが全部届くまで待つので、回線が遅いと丸も出なかった）
+    map.once('style.load', () => {
       if (token !== mapToken) return;
-      map.addSource('places', { type: 'geojson', data: fc, cluster: true, clusterRadius: 44, clusterMaxZoom: 13,
+      const fc = placesData(); // 待っている間に絞り込み・一覧が変わっていても今の内容で
+      // 丸（places）と文字（places-t）は別の入れ物。同じ入れ物だと、文字の部品（地理院）が届くまで丸も描かれない
+      for (const id of ['places', 'places-t']) map.addSource(id, { type: 'geojson', data: fc, cluster: true, clusterRadius: 44, clusterMaxZoom: 13,
         clusterProperties: { n: ['+', ['get', 'n']], todo: ['+', ['get', 'todo']], fmin: ['min', ['get', 'f']], fmax: ['max', ['get', 'f']] } });
       // まだの店は料理の系統の色、行った店は灰。まとまりは中が全部同じ系統のときだけその色
       const ptColor = ['case', ['>', ['get', 'todo'], 0], famColor('f'), PIN_DONE];
@@ -1001,17 +1032,17 @@ function startMap(box, fail) {
       const txtPaint = { 'text-color': '#ffffff' };
       map.addLayer({ id: 'clusters', type: 'circle', source: 'places', filter: isCl,
         paint: { 'circle-color': clColor, 'circle-radius': ['step', ['get', 'n'], 16, 10, 20, 30, 25], 'circle-opacity': .85, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
-      map.addLayer({ id: 'cluster-n', type: 'symbol', source: 'places', filter: isCl, layout: txt, paint: txtPaint });
+      map.addLayer({ id: 'cluster-n', type: 'symbol', source: 'places-t', filter: isCl, layout: txt, paint: txtPaint });
       map.addLayer({ id: 'places-pt', type: 'circle', source: 'places', filter: ['!', isCl],
         paint: { 'circle-color': ['case', ['==', ['get', 'off'], 1], '#ffffff', ptColor], 'circle-radius': ['case', ['==', ['get', 'x'], 1], 8, 11],
           'circle-opacity': ['case', ['==', ['get', 'off'], 1], .9, ['==', ['get', 'c'], 1], .5, ['==', ['get', 'x'], 1], 1, .8],
           // 今日が定休日の店（同じ位置の店が全部休み）は白抜き。縁の色が 行った／まだ
           'circle-stroke-color': ['case', ['==', ['get', 'off'], 1], ptColor, '#ffffff'],
           'circle-stroke-width': ['case', ['==', ['get', 'off'], 1], 3, 2] } });
-      map.addLayer({ id: 'places-n', type: 'symbol', source: 'places', filter: ['all', ['!', isCl], ['>', ['get', 'n'], 1]], layout: txt,
+      map.addLayer({ id: 'places-n', type: 'symbol', source: 'places-t', filter: ['all', ['!', isCl], ['>', ['get', 'n'], 1]], layout: txt,
         paint: { 'text-color': ['case', ['==', ['get', 'off'], 1], ptColor, '#ffffff'] } });
       // 寄ったら丸の下に 店名（駅・市の位置ならその名前）とジャンル。重なるものは出さない
-      map.addLayer({ id: 'places-label', type: 'symbol', source: 'places', filter: ['!', isCl], minzoom: 14,
+      map.addLayer({ id: 'places-label', type: 'symbol', source: 'places-t', filter: ['!', isCl], minzoom: 14,
         layout: { 'text-field': ['format', ['get', 'label'], {}, ['case', ['==', ['get', 'g'], ''], '', ['concat', '\n', ['get', 'g']]], { 'font-scale': .85, 'text-color': ptColor }],
           'text-font': FONT, 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 1.1], 'text-max-width': 9, 'text-padding': 4 },
         paint: { 'text-color': dark ? '#F0EEE6' : '#33322E', 'text-halo-color': dark ? '#1F1E1C' : '#ffffff', 'text-halo-width': 1.4 } });
@@ -1029,7 +1060,8 @@ function startMap(box, fail) {
       const at = box.querySelector('.maplibregl-ctrl-attrib');
       if (at) { at.classList.remove('maplibregl-compact-show'); at.removeAttribute('open'); }
       mapReady = true; box.dataset.ready = '1';
-      if (focus) openPlace(focus.k);
+      const fk = openAfterReady || (focus && focus.k); openAfterReady = null;
+      if (fk && view.map) openPlace(fk);
     });
   }).catch(() => {
     if (token !== mapToken) return;
@@ -1266,6 +1298,14 @@ function toast(msg) {
 
 initTabs();
 render();
+// 地図を使ったことのある端末では、手の空いたときに地図の部品を先に読んでおく（地図のタブを押してから読むと待たされる）
+(function preloadMap() {
+  let used = false; try { used = localStorage.getItem('meimon.mapUsed') === '1'; } catch (e) {}
+  const c = navigator.connection;
+  if (!used || !hasCoords() || navigator.onLine === false || (c && c.saveData)) return;
+  const go = () => { if (!view.map) loadMapLib().catch(() => {}); };
+  if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 4000 }); else setTimeout(go, 1500);
+})();
 // 版が変わったら知らせる（初めて開いたときは出さない）
 try {
   const prev = localStorage.getItem('meimon.ver');
