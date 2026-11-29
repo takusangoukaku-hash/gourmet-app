@@ -6,11 +6,11 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v33';
+const APP_VERSION = 'v34';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
-const MAX_NAME = 100, MAX_AREA = 60, MAX_TITLE = 60, MAX_SHOPS = 20000, MAX_KEY = 300, MAX_HOL = 60, MAX_HOURS = 200, MAX_CITY = 20, MAX_GROUP = 30;
+const MAX_NAME = 100, MAX_AREA = 60, MAX_TITLE = 60, MAX_SHOPS = 20000, MAX_KEY = 300, MAX_HOL = 60, MAX_HOURS = 200, MAX_CITY = 20, MAX_GROUP = 30, MAX_YOMI = 60;
 const SEARCH_CAP = 200, LIST_CHUNK = 60; // 一覧は 60 店ずつ描き、下へ近づいたら足す（一度に何百も描くと、開く・「行った」を押すのが遅い）
 const DEFAULT_TITLE = 'リスト';
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -89,6 +89,8 @@ function cleanPos(s) {
   if (s && okWait(s.q)) out.q = s.q;
   if (s && typeof s.m === 'string' && s.m.trim()) out.m = cap(s.m.trim(), MAX_CITY);
   if (s && typeof s.g === 'string' && s.g.trim()) out.g = cap(s.g.trim(), MAX_GROUP);
+  if (s && typeof s.ys === 'string' && s.ys.trim()) out.ys = cap(s.ys.trim(), MAX_YOMI);
+  if (s && typeof s.yc === 'string' && s.yc.trim()) out.yc = cap(s.yc.trim(), MAX_YOMI);
   if (s && typeof s.o === 'string' && s.o.trim()) out.o = cap(s.o.trim(), MAX_HOURS);
   if (s && typeof s.h === 'string' && s.h.trim()) out.h = cap(s.h.trim(), MAX_HOL);
   const p = s && s.p;
@@ -173,7 +175,7 @@ const isVisited = (l, s) => visited[keyOf(s)] === 1;
 const doneCount = (l) => { let n = 0; for (const s of l.shops) if (isVisited(l, s)) n++; return n; };
 function shopNorm(s) {
   let v = normCache.get(s);
-  if (v == null) { v = norm(s.n + ' ' + s.a); normCache.set(s, v); }
+  if (v == null) { v = norm(s.n + ' ' + s.a) + (s.ys || s.yc ? '\u0000' + norm((s.ys || '') + '\u0000' + (s.yc || '')) : ''); normCache.set(s, v); } // 読み（駅・区・市）も対象。欄をまたいでは一致させない
   return v;
 }
 
@@ -215,6 +217,10 @@ function parseText(text) {
     if (cty) shop.m = cty;
     const grp = cap((parts[11] || '').trim(), MAX_GROUP); // 12 個目の欄: 同じ場所の駅のまとまり（「新宿駅周辺」）
     if (grp) shop.g = grp;
+    // 13・14 個目の欄: 駅（とまとまり）の読み・区・市の読み（ひらがな。「うえの おかちまち」「たいとうく」）。読みでも探せるように
+    const ys = cap((parts[12] || '').trim(), MAX_YOMI), yc = cap((parts[13] || '').trim(), MAX_YOMI);
+    if (ys) shop.ys = ys;
+    if (yc) shop.yc = yc;
     cur.shops.push(shop);
   }
   return out;
@@ -373,6 +379,8 @@ function pct(done, all) {
 const countText = (done, all) => `${done} / ${all} ・ ${pct(done, all)}`;
 // エリア（都道府県）ごとの店。同じ店（店名＋都道府県）が複数の一覧にあっても1店と数える
 const PREF_ORDER = '北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県'.split(' ');
+// 都道府県の読み（PREF_ORDER と同じ並び。地図のエリアを読みで探すため）
+const PREF_YOMI = 'ほっかいどう あおもりけん いわてけん みやぎけん あきたけん やまがたけん ふくしまけん いばらきけん とちぎけん ぐんまけん さいたまけん ちばけん とうきょうと かながわけん にいがたけん とやまけん いしかわけん ふくいけん やまなしけん ながのけん ぎふけん しずおかけん あいちけん みえけん しがけん きょうとふ おおさかふ ひょうごけん ならけん わかやまけん とっとりけん しまねけん おかやまけん ひろしまけん やまぐちけん とくしまけん かがわけん えひめけん こうちけん ふくおかけん さがけん ながさきけん くまもとけん おおいたけん みやざきけん かごしまけん おきなわけん'.split(' ');
 const AREA_KEY = '\u0001area:';
 function areaGroups() {
   const m = new Map();
@@ -962,12 +970,14 @@ function mapAreas(kind) {
     const sk = keyOf(s); if (seen.has(sk)) continue; seen.add(sk); // 同じ店が複数の一覧にあっても1店
     const k = pref + '\u0000' + name;
     let a = m.get(k);
-    if (!a) { a = { kind, pref, name, n: 0, la: 0, lo: 0, b: [180, 90, -180, -90] }; m.set(k, a); }
+    if (!a) { a = { kind, pref, name, n: 0, la: 0, lo: 0, b: [180, 90, -180, -90], y: new Set() }; m.set(k, a); }
+    const yy = kind === 'p' ? '' : kind === 'c' ? s.yc : s.ys; // 読み（まとまりは中の駅の読みを全部）
+    if (yy) for (const w of yy.split(/\s+/)) a.y.add(w);
     a.n++; a.la += ps.p[0]; a.lo += ps.p[1];
     a.b[0] = Math.min(a.b[0], ps.p[1]); a.b[1] = Math.min(a.b[1], ps.p[0]); a.b[2] = Math.max(a.b[2], ps.p[1]); a.b[3] = Math.max(a.b[3], ps.p[0]);
   }
   const out = [...m.values()];
-  for (const a of out) { a.la /= a.n; a.lo /= a.n; }
+  for (const a of out) { a.la /= a.n; a.lo /= a.n; a.hay = norm(a.name) + '\u0000' + norm(a.pref) + '\u0000' + norm(PREF_YOMI[PREF_ORDER.indexOf(a.pref)] || '') + '\u0000' + [...a.y].map(norm).join('\u0000'); }
   return out;
 }
 function fitMapArea(a) {
@@ -1008,14 +1018,17 @@ function paintAreaBtn() {
 let mapAreaKind = 's';
 function openMapArea() {
   closeSheet();
-  const q = h('input', { class: 'search', type: 'search', placeholder: '駅・区・市の名前', maxlength: 50, 'aria-label': 'エリアを探す', autocomplete: 'off' });
+  const q = h('input', { class: 'search', type: 'search', placeholder: '駅・区・市の名前（ひらがなでも）', maxlength: 50, 'aria-label': 'エリアを探す', autocomplete: 'off' });
   const segs = h('div', { class: 'filters' }), rows = h('div', { class: 'arearows' });
   const center = () => { try { const c = mapObj.getCenter(); return [c.lat, c.lng]; } catch (e) { return null; } };
   const paint = () => {
     segs.replaceChildren(...MAP_AREA_KINDS.map(([k, label]) => h('button', { class: 'chip' + (mapAreaKind === k ? ' on' : ''), 'aria-pressed': mapAreaKind === k ? 'true' : 'false', onclick: () => { mapAreaKind = k; paint(); } }, label)));
     const nq = norm(q.value), c = center();
     let list = mapAreas(mapAreaKind);
-    if (nq) list = list.filter(a => norm(a.name).includes(nq) || norm(a.pref).includes(nq)).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'ja'));
+    if (nq) { // 名前・読みの頭から一致するものを先に（「きょうと」で 東京都＝とうきょうと より 京都府 を上に）、その中は店の多い順
+      const head = (a) => a.hay.split('\u0000').some(x => x.startsWith(nq)) ? 0 : 1;
+      list = list.filter(a => a.hay.includes(nq)).sort((a, b) => head(a) - head(b) || b.n - a.n || a.name.localeCompare(b.name, 'ja'));
+    }
     // 何も打っていないとき: 都道府県は北から、駅・区・市はいま見ている所から近い順
     else if (mapAreaKind === 'p') list.sort((a, b) => (PREF_ORDER.indexOf(a.pref) + 1 || 99) - (PREF_ORDER.indexOf(b.pref) + 1 || 99));
     else if (c) { for (const a of list) a.d = distM([c[1], c[0]], [a.lo, a.la]); list.sort((a, b) => a.d - b.d); }
