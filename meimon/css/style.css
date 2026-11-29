@@ -219,7 +219,8 @@ h1 .hver { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--mut
 
 /* 地図のエリアを選ぶ（v32）: 上の帯の 1 行目にボタン、押すと下からのシート */
 .mapbar { flex-wrap: wrap; }
-.mapbar .areabtn { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; font-size: 15px; color: var(--muted); text-align: left; }
+.mapbar .areabox { flex: 1 1 100%; display: flex; align-items: center; height: 40px; border-radius: 10px; min-width: 0; }
+.mapbar .areabtn { flex: 1; min-width: 0; background: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; font-size: 15px; color: var(--muted); text-align: left; }
 .mapbar .areabtn .ic, .mapbar .areabtn svg { width: 18px; height: 18px; flex-shrink: 0; }
 .mapbar .areabtn .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mapbar .areabtn .caret { font-size: 12px; transform: translateY(-2px); }
@@ -232,3 +233,10 @@ h1 .hver { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--mut
 .optrow .an { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .optrow.clear { color: var(--accent); }
 .arhint { margin: 8px 4px 0; }
+/* v33: エリアを 1 回で外す ×・エリア別の一覧から地図へ・一覧の続き */
+.mapbar .areax { flex-shrink: 0; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: none; color: var(--muted); }
+.mapbar .areax .ic, .mapbar .areax svg { width: 18px; height: 18px; }
+.mapbar .areax[hidden], .mapbar .areabtn .caret[hidden] { display: none; }
+.tomap { display: inline-flex; align-items: center; gap: 6px; height: 36px; margin: 2px 0 6px; padding: 0 12px; border-radius: 10px; background: var(--field); color: var(--accent); font-size: 14px; font-weight: 600; }
+.tomap .ic, .tomap svg { width: 16px; height: 16px; }
+.morerows { cursor: pointer; }

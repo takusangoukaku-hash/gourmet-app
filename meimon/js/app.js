@@ -6,12 +6,12 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v32';
+const APP_VERSION = 'v33';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
 const MAX_NAME = 100, MAX_AREA = 60, MAX_TITLE = 60, MAX_SHOPS = 20000, MAX_KEY = 300, MAX_HOL = 60, MAX_HOURS = 200, MAX_CITY = 20, MAX_GROUP = 30;
-const SEARCH_CAP = 200, LIST_CAP = 500;
+const SEARCH_CAP = 200, LIST_CHUNK = 60; // 一覧は 60 店ずつ描き、下へ近づいたら足す（一度に何百も描くと、開く・「行った」を押すのが遅い）
 const DEFAULT_TITLE = 'リスト';
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -320,7 +320,11 @@ function paintTabs() {
 function initTabs() {
   const nav = $('#tabs');
   nav.append(
-    h('button', { class: 'tab', type: 'button', 'data-open': 'list', onclick: () => { closeSheet(); if (view.map) view.map = false; else view.list = null; render(); window.scrollTo(0, 0); } }, icon('list'), h('span', null, 'リスト')),
+    h('button', { class: 'tab', type: 'button', 'data-open': 'list', onclick: () => {
+      closeSheet();
+      if (view.map) { view.map = false; const pos = listScroll; listScroll = null; restoreRows = pos ? pos.rows : 0; render(); if (pos) restoreScroll(pos); else window.scrollTo(0, 0); } // 地図から: 見ていた一覧の同じ位置へ
+      else { view.list = null; scrollStack.length = 0; render(); window.scrollTo(0, 0); }
+    } }, icon('list'), h('span', null, 'リスト')),
     h('button', { class: 'tab', type: 'button', 'data-open': 'map', onclick: () => { if (view.map) return; closeSheet(); openMap(); } }, icon('map'), h('span', null, '地図')));
 }
 
@@ -623,7 +627,17 @@ function openInfo(s, now) {
   const nx = rs.find(r => r[0] > min);
   return nx ? { st: 'closed', from: nx[0] } : { st: 'closed', ended: true };
 }
-const openState = (s, now) => openInfo(s, now).st;
+// 時刻を渡さない呼び出し（地図の丸・絞り込みで全部の店に掛ける）は 1 分のあいだ覚えておく
+const openMemo = new WeakMap(); let openMemoAt = 0;
+function openState(s, now) {
+  if (now) return openInfo(s, now).st;
+  const t = Math.floor(Date.now() / 60000);
+  if (t !== openMemoAt) openMemoAt = t;
+  const hit = openMemo.get(s);
+  if (hit && hit.t === t) return hit.st;
+  const st = openInfo(s).st; openMemo.set(s, { t, st });
+  return st;
+}
 // 今日の営業時間の文（「11:30 - 14:00、17:00 - 22:00」。今日の分が無ければ ''）
 function todayHours(s, now) {
   const ph = s.o ? parseHours(s.o) : null;
@@ -670,22 +684,32 @@ function shopRow(l, s, withTitle, after, opts) {
     const k = keyOf(s);
     if (visited[k]) delete visited[k]; else visited[k] = 1;
     saveVisited();
-    after();
+    // 押した行はその場で直す（一覧を描き直すかどうかは呼び元が決める）
+    const now = isVisited(l, s);
+    row.classList.toggle('done', now); row.setAttribute('aria-pressed', now ? 'true' : 'false');
+    after(row);
   });
   return row;
 }
 
 // ---------- 一覧の詳細 ----------
+// 戻ったとき・地図から帰ったときに、見ていた位置へ戻す（一覧を開くたびに一番上へ戻ると、長い一覧で探し直しになる）
+const scrollStack = [];        // 一覧を開くたびに、開く前の画面の位置を積む
+let listScroll = null;         // 地図へ行く前のリスト側の位置 { y, rows }
+let restoreRows = 0, rowsShown = () => 0; // 一覧の詳細で描いてあった行の数（戻すとき同じ数まで描く）
+const scrollNow = () => ({ y: window.scrollY || 0, rows: view.list != null ? rowsShown() : 0 });
+function restoreScroll(p) { if (!p) return; requestAnimationFrame(() => window.scrollTo(0, p.y)); }
 function openList(title) {
+  scrollStack.push(scrollNow());
   view.list = title; view.status = 'all'; view.pref = ''; view.q = ''; view.open = false; view.genre = '';
   try { history.pushState({ d: 1 }, ''); } catch {}
   render(); window.scrollTo(0, 0);
 }
 function closeList() {
   if (history.state && history.state.d) history.back();
-  else { view.list = parentKey(view.list); render(); }
+  else { view.list = parentKey(view.list); const pos = scrollStack.pop(); restoreRows = pos ? pos.rows : 0; render(); restoreScroll(pos); }
 }
-window.addEventListener('popstate', () => { if (!view.map && view.list != null) { view.list = parentKey(view.list); view.status = 'all'; view.q = ''; view.open = false; view.genre = ''; render(); } });
+window.addEventListener('popstate', () => { if (!view.map && view.list != null) { view.list = parentKey(view.list); view.status = 'all'; view.q = ''; view.open = false; view.genre = ''; const pos = scrollStack.pop(); restoreRows = pos ? pos.rows : 0; render(); restoreScroll(pos); } });
 
 function renderDetail() {
   const l = currentList();
@@ -696,6 +720,11 @@ function renderDetail() {
     h('button', { class: 'ibtn', 'aria-label': '戻る', onclick: closeList }, icon('back')),
     h('h2', null, l.title), cnt));
   wrap.append(prog);
+  // エリア別の一覧（都道府県・区・市・駅）は、その範囲を地図で見られる
+  if (l.area && l.shops.some(s => posOf(s))) {
+    const ma = l.sub ? { kind: l.sub, pref: l.pref, name: l.title } : { kind: 'p', pref: l.pref, name: l.pref };
+    if (ma.pref && ma.pref !== 'その他' && ma.name && ma.name !== 'その他') wrap.append(h('button', { class: 'tomap', type: 'button', onclick: () => showAreaOnMap(ma) }, icon('map'), h('span', null, 'このエリアを地図で見る')));
+  }
   // 都道府県の画面は「店／区・市／駅」で切り替えられる（区・市は市区町村の入った一覧のときだけ）
   if (l.area && !l.sub) {
     const kinds = [['shops', '店'], ...(l.shops.some(s => s.m) ? [['c', '区・市ごと']] : []), ['s', '駅ごと']];
@@ -771,6 +800,7 @@ function renderDetail() {
   const rows = h('div');
   wrap.append(rows);
   app.append(wrap);
+  let rowsIO = null;
 
   function paintChips() {
     for (const c of chips.children) if (c !== chipO) c.className = 'chip' + (c.dataset.k === view.status ? ' on' : '');
@@ -794,11 +824,28 @@ function renderDetail() {
       list.push(s);
     }
     rows.replaceChildren();
-    const frag = document.createDocumentFragment();
-    for (const s of list.slice(0, LIST_CAP)) frag.append((s.u || s.t || s.r || s.w || s.q || posOf(s)) ? h('div', { class: 'mrow' }, shopRow(srcOf(s), s, !!l.area, paintRows), h('span', { class: 'macts' }, shopLinks(s), mapLink(s))) : shopRow(srcOf(s), s, !!l.area, paintRows));
-    rows.append(frag);
-    if (list.length > LIST_CAP) rows.append(h('div', { class: 'more' }, `ほか ${list.length - LIST_CAP} 件`));
-    else if (!list.length) rows.append(h('div', { class: 'more' }, '該当する店がありません'));
+    if (rowsIO) { rowsIO.disconnect(); rowsIO = null; }
+    // 「行った」を押したとき: すべて のときは押した行と上の数だけ直す。まだ／行った で絞っているときは行が消えるので描き直す
+    const onToggle = () => { if (view.status === 'all') paintHead(); else paintRows(); };
+    const make = (s) => (s.u || s.t || s.r || s.w || s.q || posOf(s)) ? h('div', { class: 'mrow' }, shopRow(srcOf(s), s, !!l.area, onToggle), h('span', { class: 'macts' }, shopLinks(s), mapLink(s))) : shopRow(srcOf(s), s, !!l.area, onToggle);
+    let shown = 0;
+    const more = h('div', { class: 'more morerows' });
+    const add = (n) => {
+      const frag = document.createDocumentFragment();
+      const to = Math.min(list.length, shown + n);
+      for (; shown < to; shown++) frag.append(make(list[shown]));
+      more.before(frag);
+      if (shown >= list.length) { more.remove(); if (rowsIO) { rowsIO.disconnect(); rowsIO = null; } }
+      else more.textContent = `ほか ${list.length - shown} 件`;
+    };
+    if (!list.length) { rows.append(h('div', { class: 'more' }, '該当する店がありません')); return; }
+    rows.append(more);
+    add(Math.max(LIST_CHUNK, restoreRows)); restoreRows = 0;
+    rowsShown = () => shown;
+    if (shown < list.length) {
+      more.addEventListener('click', () => add(LIST_CHUNK));
+      if ('IntersectionObserver' in window) { rowsIO = new IntersectionObserver((es) => { if (es.some(e => e.isIntersecting)) add(LIST_CHUNK); }, { rootMargin: '600px 0px' }); rowsIO.observe(more); }
+    }
   }
   paintChips(); paintRows();
 }
@@ -849,6 +896,7 @@ function loadMapLib() {
 }
 
 function openMap() {
+  if (!view.map) listScroll = scrollNow();
   view.map = true;
   render();
 }
@@ -867,6 +915,7 @@ function showOnMap(s) {
   view.mg = ''; view.mt = false; view.mo = false; view.ma = null;
   pendingFocus = { center: [ps.p[1], ps.p[0]], k };
   closeSheet();
+  if (!view.map) listScroll = scrollNow();
   view.map = true;
   render();
 }
@@ -893,6 +942,7 @@ function resumeMap() {
     mapObj.jumpTo({ center: focus.center, zoom: 16 });
     if (mapReady) openPlace(focus.k); else openAfterReady = focus.k;
   }
+  if (pendingArea && !focus) { const a = pendingArea; pendingArea = null; fitMapArea(a); } else pendingArea = null;
   if (myPos) showMe(false);
   startGeo(false);
 }
@@ -931,12 +981,27 @@ function fitMapArea(a) {
 function setMapArea(a) {
   view.ma = a ? { kind: a.kind, pref: a.pref, name: a.name } : null;
   closeSheet(); refreshPlaces(); paintAreaBtn();
-  if (a) fitMapArea(a);
+  if (a) { fitMapArea(a); noteEmptyMap(); }
 }
+// 絞り込みの結果、地図に店が 1 つも残らないとき（空の地図だけ出ると、壊れたように見える）
+function noteEmptyMap() { if (view.map && !mapPlaces.size && (view.ma || view.mg || view.mt || view.mo)) toast('この条件に合う店はありません'); }
+// エリア別の一覧（都道府県・区・市・駅）から、その範囲を地図で見る
+function showAreaOnMap(a) {
+  view.mg = ''; view.mt = false; view.mo = false;
+  view.ma = { kind: a.kind, pref: a.pref, name: a.name };
+  pendingArea = view.ma;
+  closeSheet();
+  if (!view.map) listScroll = scrollNow();
+  view.map = true;
+  render();
+}
+let pendingArea = null;
 function paintAreaBtn() {
   const b = document.querySelector('.mapbar .areabtn'); if (!b) return;
   const a = view.ma;
   b.classList.toggle('on', !!a);
+  const x = document.querySelector('.mapbar .areax'); if (x) x.hidden = !a;
+  const car = b.querySelector('.caret'); if (car) car.hidden = !!a;
   b.querySelector('.t').textContent = a ? a.name : 'エリアを選ぶ';
   b.setAttribute('aria-label', a ? 'エリア: ' + a.name : 'エリアを選ぶ');
 }
@@ -1039,7 +1104,7 @@ function renderMap() {
   const chip = h('button', { class: 'chip', 'aria-pressed': view.mt ? 'true' : 'false' }, 'まだだけ');
   const paintChip = () => { chip.className = 'chip' + (view.mt ? ' on' : ''); chip.setAttribute('aria-pressed', view.mt ? 'true' : 'false'); };
   paintChip();
-  const changed = () => { closeSheet(); refreshPlaces(); };
+  const changed = () => { closeSheet(); refreshPlaces(); noteEmptyMap(); };
   sel.addEventListener('change', () => { view.mg = sel.value; changed(); });
   chip.addEventListener('click', () => { view.mt = !view.mt; paintChip(); changed(); });
   // 営業時間のある一覧のときだけ「営業中」の絞り込み
@@ -1062,7 +1127,10 @@ function renderMap() {
       mapLegend()),
     h('div', { class: 'mapbar' },
       // 1 行目: エリア（駅・区・市・都道府県）を選ぶ。2 行目: ジャンル・営業中・まだだけ
-      h('button', { class: 'areabtn', type: 'button', 'aria-haspopup': 'dialog', onclick: openMapArea }, icon('search'), h('span', { class: 't' }, 'エリアを選ぶ'), h('span', { class: 'caret', 'aria-hidden': 'true' }, '⌄')),
+      h('div', { class: 'areabox' },
+        h('button', { class: 'areabtn', type: 'button', 'aria-haspopup': 'dialog', onclick: openMapArea }, icon('search'), h('span', { class: 't' }, 'エリアを選ぶ'), h('span', { class: 'caret', 'aria-hidden': 'true' }, '⌄')),
+        // 選んでいるときだけ: 1 回で外すボタン
+        h('button', { class: 'areax', type: 'button', 'aria-label': 'エリアの指定を外す', hidden: true, onclick: () => setMapArea(null) }, icon('close'))),
       sel, chipO, chip)));
   paintAreaBtn();
   if (reuse) resumeMap(); else startMap(box, fail);
@@ -1088,7 +1156,14 @@ function startMap(box, fail) {
     // 大きさの追従は自分でやる（取っておく間に画面から外すので、勝手に 0×0 に縮めさせない）
     const opt = { container: box, style: baseMapStyle(dark), attributionControl: { compact: true }, dragRotate: false, trackResize: false };
     const focus = pendingFocus; pendingFocus = null;
+    const pa = pendingArea; pendingArea = null;
+    const pah = pa && !focus ? mapAreas(pa.kind).find(x => x.pref === pa.pref && x.name === pa.name) : null;
     if (focus) { opt.center = focus.center; opt.zoom = 16; }
+    else if (pah) { // エリア別の一覧から来た: 最初からその範囲で開く
+      const [w, s0, e, n] = pah.b;
+      if (e - w < 1e-4 && n - s0 < 1e-4) { opt.center = [pah.lo, pah.la]; opt.zoom = 15; }
+      else { opt.bounds = [[w, s0], [e, n]]; opt.fitBoundsOptions = { padding: { top: 110, bottom: 90, left: 40, right: 40 }, maxZoom: 16 }; }
+    }
     else if (lastCam) { opt.center = lastCam.center; opt.zoom = lastCam.zoom; }
     else {
       const ps = [...mapPlaces.values()];
@@ -1102,7 +1177,7 @@ function startMap(box, fail) {
     map.on('webglcontextlost', () => { mapLost = true; });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(locateControl(), 'bottom-right');
-    startGeo(!lastCam && !focus);
+    startGeo(!lastCam && !focus && !pah);
     map.on('error', () => {}); // 文字（グリフ）やタイルが読めなくても地図は止めない
     // 丸は地図の見た目が決まったらすぐ出す（load はタイルが全部届くまで待つので、回線が遅いと丸も出なかった）
     map.once('style.load', () => {
@@ -1385,6 +1460,10 @@ function toast(msg) {
 
 initTabs();
 render();
+// 「行った」の記録は端末にしか無いので、空きが減ったときの自動の削除の対象から外してもらう（断られても何も変わらない）
+setTimeout(() => {
+  try { if (lists.length && navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => { if (!p) navigator.storage.persist().catch(() => {}); }).catch(() => {}); } catch (e) {}
+}, 6000);
 // 地図を使ったことのある端末では、手の空いたときに地図の部品を先に読んでおく（地図のタブを押してから読むと待たされる）
 (function preloadMap() {
   let used = false; try { used = localStorage.getItem('meimon.mapUsed') === '1'; } catch (e) {}
