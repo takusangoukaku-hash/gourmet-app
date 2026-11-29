@@ -216,3 +216,19 @@ h1 .hver { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--mut
 .optrow.on { font-weight: 700; color: var(--accent); }
 .optrow .mark { font-size: 16px; }
 .chip.minbtn.on .caret { color: inherit; }
+
+/* 地図のエリアを選ぶ（v32）: 上の帯の 1 行目にボタン、押すと下からのシート */
+.mapbar { flex-wrap: wrap; }
+.mapbar .areabtn { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; font-size: 15px; color: var(--muted); text-align: left; }
+.mapbar .areabtn .ic, .mapbar .areabtn svg { width: 18px; height: 18px; flex-shrink: 0; }
+.mapbar .areabtn .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mapbar .areabtn .caret { font-size: 12px; transform: translateY(-2px); }
+.mapbar .areabtn.on { color: var(--accent); font-weight: 700; }
+.areasheet { min-height: 70vh; }
+.areasheet .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding-bottom: 4px; z-index: 1; }
+.areasheet .bar h2 { flex: 1; }
+.areasheet .bar .search, .areasheet .bar .filters { flex: 1 1 100%; }
+.optrow .sub { flex-shrink: 0; margin-left: 12px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.optrow .an { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.optrow.clear { color: var(--accent); }
+.arhint { margin: 8px 4px 0; }

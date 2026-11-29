@@ -5,7 +5,7 @@
 //  - 地図の部品（unpkg）・文字（地理院）・タイル（OpenFreeMap）だけは別のオリジンでも取っておく（v31〜。下の mapKind）
 //  - 更新時に消すのは meimon- のキャッシュだけ
 // =====================================================
-const VERSION = 'v31'; // 地図を速く: 部品・タイル・文字を端末に取っておく。地図は取っておいて開き直しを速く
+const VERSION = 'v32'; // 地図でエリア（駅・区・市・都道府県）を選べる
 const CACHE = 'meimon-' + VERSION;
 // 地図のためのキャッシュ（版が上がっても消さない）
 //  meimon-libs : 版を固定した地図の部品（unpkg の maplibre-gl@版）と地図の文字（地理院）。URL ごとに中身が変わらない
@@ -15,7 +15,7 @@ const KEEP = [CACHE, LIBS, TILES];
 
 // index.html の ?v= と揃える
 const SHELL = [
-  './', './index.html', './css/style.css?v=31', './js/mapstyle.js?v=31', './js/app.js?v=31',
+  './', './index.html', './css/style.css?v=32', './js/mapstyle.js?v=32', './js/app.js?v=32',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
