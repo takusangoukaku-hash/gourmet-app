@@ -6,10 +6,12 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v35';
+const APP_VERSION = 'v36';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
+const YOMI_KEY = 'meimon.yomi.v1'; // 自分で直した店名の読み {店名 + '\u0000' + 都道府県: 読み}（一覧の読みより優先。貼り替えても残る）
+const YOMI_RE = /^[\u3041-\u3096\u30a1-\u30fa\u30fc\u3000 ]+$/; // 直した読みに入れられる文字: かな・長音・空白（起動時の読み込みで使うので上に置く）
 const MAX_NAME = 100, MAX_AREA = 60, MAX_TITLE = 60, MAX_SHOPS = 20000, MAX_KEY = 300, MAX_HOL = 60, MAX_HOURS = 200, MAX_CITY = 20, MAX_GROUP = 30, MAX_YOMI = 60, MAX_YOMI_NAME = 80;
 const SEARCH_CAP = 200, LIST_CHUNK = 60; // 一覧は 60 店ずつ描き、下へ近づいたら足す（一度に何百も描くと、開く・「行った」を押すのが遅い）
 const DEFAULT_TITLE = 'リスト';
@@ -106,6 +108,7 @@ const cap = (s, n) => String(s).slice(0, n);
 let lists = loadLists();
 let visited = loadVisited();
 let fixedPos = loadFixedPos();
+let fixedYomi = loadFixedYomi();
 let normCache = new WeakMap(); // shop -> 検索用の文字
 
 function cleanList(l) {
@@ -154,6 +157,27 @@ function saveFixedPos() {
   try { localStorage.setItem(POS_KEY, JSON.stringify(fixedPos)); return true; }
   catch { toast('保存できませんでした ・ 端末の空きが足りないかもしれません'); return false; }
 }
+function cleanFixedYomi(o) {
+  const m = Object.create(null);
+  if (o && typeof o === 'object' && !Array.isArray(o)) {
+    for (const k of Object.keys(o)) {
+      const v = o[k];
+      if (BAD_KEYS.has(k) || k.length > MAX_KEY || typeof v !== 'string' || !v.trim() || v.length > MAX_YOMI_NAME || !YOMI_RE.test(v)) continue;
+      m[k] = v.trim();
+    }
+  }
+  return m;
+}
+function loadFixedYomi() {
+  try { return cleanFixedYomi(JSON.parse(localStorage.getItem(YOMI_KEY) || '{}')); } catch { return Object.create(null); }
+}
+function saveFixedYomi() {
+  normCache = new WeakMap(); // 同じ店がほかの一覧にもあるので、検索用の文字は全部作り直す
+  try { localStorage.setItem(YOMI_KEY, JSON.stringify(fixedYomi)); return true; }
+  catch { toast('保存できませんでした ・ 端末の空きが足りないかもしれません'); return false; }
+}
+// 店名の読み: 自分で直した読み → 一覧の読み
+const ynOf = (s) => fixedYomi[keyOf(s)] || s.yn || '';
 // 地図に出す位置: 自分で直した位置 → 一覧の位置。{p, x, c} か null
 function posOf(s) {
   const f = fixedPos[keyOf(s)];
@@ -176,7 +200,7 @@ const isVisited = (l, s) => visited[keyOf(s)] === 1;
 const doneCount = (l) => { let n = 0; for (const s of l.shops) if (isVisited(l, s)) n++; return n; };
 function shopNorm(s) {
   let v = normCache.get(s);
-  if (v == null) { v = norm(s.n + ' ' + s.a) + (s.ys || s.yc || s.yn ? '\u0000' + norm(s.yn || '') + '\u0000' + norm(s.ys || '') + '\u0000' + norm(s.yc || '') : ''); normCache.set(s, v); } // 読み（駅・区・市）も対象。欄をまたいでは一致させない
+  if (v == null) { const yn = ynOf(s); v = norm(s.n + ' ' + s.a) + (s.ys || s.yc || yn ? '\u0000' + norm(yn) + '\u0000' + norm(s.ys || '') + '\u0000' + norm(s.yc || '') : ''); normCache.set(s, v); } // 読み（駅・区・市）も対象。欄をまたいでは一致させない
   return v;
 }
 
@@ -261,7 +285,7 @@ const readFile = (f) => new Promise((res, rej) => {
 
 // ---------- バックアップ ----------
 function exportBackup() {
-  const data = { app: 'meimon', version: 1, lists, visited: Object.assign({}, visited), pos: Object.assign({}, fixedPos) };
+  const data = { app: 'meimon', version: 1, lists, visited: Object.assign({}, visited), pos: Object.assign({}, fixedPos), yomi: Object.assign({}, fixedYomi) };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const d = new Date(), p = (n) => String(n).padStart(2, '0');
   const a = h('a', { href: URL.createObjectURL(blob), download: `meimon-backup-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.json` });
@@ -292,7 +316,7 @@ function validateBackup(o) {
     if (k.length > MAX_KEY) continue;
     if (o.visited[k]) vis.push(k);
   }
-  return { lists: ls, visited: vis, pos: cleanFixedPos(o.pos) };
+  return { lists: ls, visited: vis, pos: cleanFixedPos(o.pos), yomi: cleanFixedYomi(o.yomi) };
 }
 async function importBackup(file) {
   let data = null;
@@ -303,6 +327,7 @@ async function importBackup(file) {
   if (data.lists.length && !r.lists) { toast('店が多すぎて読み込めませんでした'); lists = before; return; }
   for (const k of data.visited) visited[k] = 1;
   Object.assign(fixedPos, data.pos); saveFixedPos();
+  Object.assign(fixedYomi, data.yomi); saveFixedYomi();
   if (saveAll()) toast(`${r.lists} リスト・${r.shops} 店を読み込みました`);
 }
 
@@ -677,7 +702,8 @@ const shopLinks = (s) => [
   s.q ? h('a', { class: 'mlink', href: s.q, target: '_blank', rel: 'noopener noreferrer' }, '待ち時間') : null,
   s.w ? h('a', { class: 'mlink', href: s.w, target: '_blank', rel: 'noopener noreferrer' }, '公式サイト') : null,
   s.t ? h('a', { class: 'mlink', href: 'tel:' + s.t, 'aria-label': '電話 ' + s.t }, '電話') : null,
-  s.u ? pageLink(s) : null
+  s.u ? pageLink(s) : null,
+  h('button', { class: 'mlink' + (fixedYomi[keyOf(s)] ? ' fixed' : ''), type: 'button', 'aria-label': '読みを直す', onclick: (e) => openYomi(s, e.currentTarget) }, '読み')
 ];
 // 「地図」: その店の場所へ地図を寄せて、店のシートを開く（位置のある店だけ）
 const mapLink = (s) => posOf(s) ? h('button', { class: 'mlink', type: 'button', onclick: () => showOnMap(s) }, '地図') : null;
@@ -839,7 +865,7 @@ function renderDetail() {
     if (rowsIO) { rowsIO.disconnect(); rowsIO = null; }
     // 「行った」を押したとき: すべて のときは押した行と上の数だけ直す。まだ／行った で絞っているときは行が消えるので描き直す
     const onToggle = () => { if (view.status === 'all') paintHead(); else paintRows(); };
-    const make = (s) => (s.u || s.t || s.r || s.w || s.q || posOf(s)) ? h('div', { class: 'mrow' }, shopRow(srcOf(s), s, !!l.area, onToggle), h('span', { class: 'macts' }, shopLinks(s), mapLink(s))) : shopRow(srcOf(s), s, !!l.area, onToggle);
+    const make = (s) => h('div', { class: 'mrow' }, shopRow(srcOf(s), s, !!l.area, onToggle), h('span', { class: 'macts' }, shopLinks(s), mapLink(s)));
     let shown = 0;
     const more = h('div', { class: 'more morerows' });
     const add = (n) => {
@@ -1404,6 +1430,36 @@ function openOptSheet(title, opts, cur, onPick) {
 }
 function openSubSort() { openOptSheet('並び', SUB_SORTS, subSort, (k) => { subSort = k; try { localStorage.setItem('meimon.subsort', k); } catch (e) {} }); }
 function openSubMin() { const k = areaSub === 'c' ? 'c' : 's'; openOptSheet('店の数', SUB_MINS.map(n => [n, subMinLabel(n)]), subMins[k], (n) => { subMins[k] = n; try { localStorage.setItem(k === 'c' ? 'meimon.submin.c' : 'meimon.submin', String(n)); } catch (e) {} }); }
+// 店名の読みを直す（検索で使う読み。この端末にだけ持つ）
+function openYomi(s, btn) {
+  closeSheet();
+  const k = keyOf(s), cur = ynOf(s);
+  const inp = h('input', { type: 'text', maxlength: MAX_YOMI_NAME, placeholder: 'ひらがなで（例 すしみほん）', 'aria-label': '店名の読み', value: cur, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const err = h('p', { class: 'yerr', role: 'alert' });
+  const done = (msg) => { closeSheet(); toast(msg); if (btn) btn.classList.toggle('fixed', !!fixedYomi[k]); }; // 描き直さない（一覧の位置を保つ）
+  const save = () => {
+    const v = inp.value.normalize('NFKC').trim();
+    if (!v) { if (!fixedYomi[k]) return closeSheet(); delete fixedYomi[k]; saveFixedYomi(); return done('一覧の読みに戻しました'); }
+    if (!YOMI_RE.test(v)) { err.textContent = 'ひらがな・カタカナで入れてください'; return; }
+    if (v === (s.yn || '')) { if (fixedYomi[k]) { delete fixedYomi[k]; saveFixedYomi(); } return done('読みを直しました'); }
+    fixedYomi[k] = v;
+    if (saveFixedYomi()) done('読みを直しました'); else delete fixedYomi[k];
+  };
+  inp.addEventListener('input', () => { err.textContent = ''; });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+  const sheet = h('div', { class: 'sheet yomisheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': '店名の読み' },
+    h('div', { class: 'bar' }, h('h2', null, '店名の読み'),
+      h('button', { class: 'ibtn', 'aria-label': '閉じる', onclick: closeSheet }, icon('close'))),
+    h('p', { class: 'ynm' }, s.n),
+    inp, err,
+    fixedYomi[k] ? h('p', { class: 'hint' }, '一覧の読み: ' + (s.yn || 'なし')) : null,
+    h('div', { class: 'rowb' },
+      fixedYomi[k] ? h('button', { class: 'btn', type: 'button', onclick: () => { delete fixedYomi[k]; saveFixedYomi(); done('一覧の読みに戻しました'); } }, '一覧の読みに戻す') : null,
+      h('button', { class: 'btn primary', type: 'button', onclick: save }, '保存')));
+  sheetEl = h('div', { class: 'sheet-wrap' }, sheet);
+  sheetEl.addEventListener('click', (e) => { if (e.target === sheetEl) closeSheet(); });
+  $('#sheet-root').append(sheetEl);
+}
 function closeSheet() { if (sheetEl) { sheetEl.remove(); sheetEl = null; } }
 function openSheet(focusText) {
   closeSheet();
@@ -1453,9 +1509,9 @@ function openSheet(focusText) {
       bakIn),
     h('div', { class: 'sect' }, h('h3', null, 'リストを削除'), listBox),
     h('div', { class: 'sect' }, h('button', { class: 'btn danger block', onclick: () => {
-      if (!lists.length && !Object.keys(visited).length) return toast('消すデータはありません');
+      if (!lists.length && !Object.keys(visited).length && !Object.keys(fixedYomi).length) return toast('消すデータはありません');
       if (!confirm('すべての一覧と行った記録を消しますか？')) return;
-      lists = []; visited = Object.create(null); fixedPos = Object.create(null); saveFixedPos(); view.list = null;
+      lists = []; visited = Object.create(null); fixedPos = Object.create(null); saveFixedPos(); fixedYomi = Object.create(null); saveFixedYomi(); view.list = null;
       saveAll(); toast('すべて消しました'); done();
     } }, 'すべて消す')),
     h('p', { class: 'hint' }, '店の一覧はこの端末の中だけに保存されます'),

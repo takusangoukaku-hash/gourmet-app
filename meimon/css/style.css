@@ -240,3 +240,11 @@ h1 .hver { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--mut
 .tomap { display: inline-flex; align-items: center; gap: 6px; height: 36px; margin: 2px 0 6px; padding: 0 12px; border-radius: 10px; background: var(--field); color: var(--accent); font-size: 14px; font-weight: 600; }
 .tomap .ic, .tomap svg { width: 16px; height: 16px; }
 .morerows { cursor: pointer; }
+
+/* 店名の読みを直す（v36） */
+.mlink.fixed { color: var(--accent); }
+.yomisheet .ynm { margin: 4px 0 8px; font-size: 16px; font-weight: 700; }
+.yomisheet .rowb { display: flex; gap: 8px; margin-top: 12px; }
+.yomisheet .rowb > * { flex: 1; }
+.yomisheet .yerr { margin: 6px 0 0; font-size: 13px; color: var(--danger); min-height: 0; }
+.yomisheet .yerr:empty { display: none; }
