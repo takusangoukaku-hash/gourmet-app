@@ -6,7 +6,7 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v36';
+const APP_VERSION = 'v37';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
@@ -476,7 +476,7 @@ function renderHomeBody() {
     for (const l of lists) for (const s of l.shops) if (shopNorm(s).includes(nq)) hits.push([l, s]);
     if (!hits.length) { homeBody.append(h('div', { class: 'more' }, '見つかりませんでした')); return; }
     const frag = document.createDocumentFragment();
-    for (const [l, s] of hits.slice(0, SEARCH_CAP)) frag.append(shopRow(l, s, true, () => { updateSummary(); renderHomeBody(); }));
+    for (const [l, s] of hits.slice(0, SEARCH_CAP)) frag.append(h('div', { class: 'mrow' }, shopRow(l, s, true, () => { updateSummary(); renderHomeBody(); }), h('span', { class: 'macts' }, yomiLink(s)))); // 検索結果は「読み」だけ（ほかのリンクは一覧の詳細・地図）
     homeBody.append(frag);
     if (hits.length > SEARCH_CAP) homeBody.append(h('div', { class: 'more' }, `ほか ${hits.length - SEARCH_CAP} 件`));
     return;
@@ -696,6 +696,8 @@ function hoursLine(s, full) {
 
 // 店のページ（食べログ）を開くリンク
 const pageLink = (s) => h('a', { class: 'mlink', href: s.u, target: '_blank', rel: 'noopener noreferrer' }, '食べログ');
+// 「読み」: 店名の読みを直すシートを開く
+const yomiLink = (s) => h('button', { class: 'mlink' + (fixedYomi[keyOf(s)] ? ' fixed' : ''), type: 'button', 'aria-label': '読みを直す', onclick: (e) => openYomi(s, e.currentTarget) }, '読み');
 // 店の行の右のリンク: 予約サイト・電話・食べログ（あるものだけ）
 const shopLinks = (s) => [
   s.r ? h('a', { class: 'mlink rsv', href: s.r, target: '_blank', rel: 'noopener noreferrer' }, '予約') : null,
@@ -703,7 +705,7 @@ const shopLinks = (s) => [
   s.w ? h('a', { class: 'mlink', href: s.w, target: '_blank', rel: 'noopener noreferrer' }, '公式サイト') : null,
   s.t ? h('a', { class: 'mlink', href: 'tel:' + s.t, 'aria-label': '電話 ' + s.t }, '電話') : null,
   s.u ? pageLink(s) : null,
-  h('button', { class: 'mlink' + (fixedYomi[keyOf(s)] ? ' fixed' : ''), type: 'button', 'aria-label': '読みを直す', onclick: (e) => openYomi(s, e.currentTarget) }, '読み')
+  yomiLink(s)
 ];
 // 「地図」: その店の場所へ地図を寄せて、店のシートを開く（位置のある店だけ）
 const mapLink = (s) => posOf(s) ? h('button', { class: 'mlink', type: 'button', onclick: () => showOnMap(s) }, '地図') : null;
