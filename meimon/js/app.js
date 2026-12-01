@@ -6,7 +6,7 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v38';
+const APP_VERSION = 'v39';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
@@ -254,8 +254,32 @@ function parseText(text) {
   return out;
 }
 // 同じタイトルの一覧は店を置き換える。上限を超えた分は入れない。入れた {lists, shops} を返す
+// 取り込む前の一覧にある店のページの URL → その店の鍵（店名＋都道府県）
+// 同じ店（URL が同じ）が、新しい一覧では違う表記の店名で入ってきても「行った」・直した位置・直した読みを引き継ぐため
+function urlKeys() {
+  const m = new Map();
+  for (const l of lists) for (const s of l.shops) if (s.u) { const k = keyOf(s); const a = m.get(s.u); if (!a) m.set(s.u, [k]); else if (!a.includes(k)) a.push(k); }
+  return m;
+}
+function carryByUrl(before, incoming) {
+  let n = 0, pos = false, yomi = false;
+  for (const l of incoming) for (const s of l.shops) {
+    const olds = s.u && before.get(s.u); if (!olds) continue;
+    const k = keyOf(s);
+    for (const ok of olds) {
+      if (ok === k) continue;
+      if (visited[ok] === 1 && visited[k] !== 1) { visited[k] = 1; n++; }
+      if (fixedPos[ok] && !fixedPos[k]) { fixedPos[k] = fixedPos[ok].slice(); pos = true; }
+      if (fixedYomi[ok] && !fixedYomi[k]) { fixedYomi[k] = fixedYomi[ok]; yomi = true; }
+    }
+  }
+  if (pos) saveFixedPos();
+  if (yomi) saveFixedYomi();
+  return n;
+}
 function mergeLists(incoming) {
   let nl = 0, ns = 0;
+  const before = urlKeys(), added = [];
   for (const l of incoming) {
     const idx = lists.findIndex(x => x.title === l.title);
     const room = MAX_SHOPS - totalShops() + (idx >= 0 ? lists[idx].shops.length : 0);
@@ -263,9 +287,10 @@ function mergeLists(incoming) {
     if (!shops.length) continue;
     const entry = { title: l.title, shops };
     if (idx >= 0) lists[idx] = entry; else lists.push(entry);
+    added.push(entry);
     nl++; ns += shops.length;
   }
-  return { lists: nl, shops: ns };
+  return { lists: nl, shops: ns, carried: carryByUrl(before, added) };
 }
 function importText(text) {
   const parsed = parseText(text);
@@ -274,7 +299,7 @@ function importText(text) {
   if (!r.lists) { toast('店が多すぎて取り込めませんでした'); return false; }
   if (!saveAll()) return false;
   try { localStorage.setItem('meimon.importedAt', String(Date.now())); } catch (e) {}
-  toast(`${r.lists} リスト・${r.shops} 店を取り込みました`);
+  toast(`${r.lists} リスト・${r.shops} 店を取り込みました` + (r.carried ? ` ・ 「行った」を ${r.carried} 店に引き継ぎました` : ''));
   return true;
 }
 const readFile = (f) => new Promise((res, rej) => {
@@ -328,7 +353,7 @@ async function importBackup(file) {
   for (const k of data.visited) visited[k] = 1;
   Object.assign(fixedPos, data.pos); saveFixedPos();
   Object.assign(fixedYomi, data.yomi); saveFixedYomi();
-  if (saveAll()) toast(`${r.lists} リスト・${r.shops} 店を読み込みました`);
+  if (saveAll()) toast(`${r.lists} リスト・${r.shops} 店を読み込みました` + (r.carried ? ` ・ 「行った」を ${r.carried} 店に引き継ぎました` : ''));
 }
 
 // ---------- 画面の状態 ----------
