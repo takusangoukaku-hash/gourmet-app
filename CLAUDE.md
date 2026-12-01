@@ -380,6 +380,14 @@ Firebase(Auth/Firestore/Storage) でクラウド同期・SNS機能。詳細は R
 - バージョン: `lab/js/app.js` の `APP_VERSION`、`lab/sw.js` の `VERSION` と `SHELL` の `?v=`、`lab/index.html` の `?v=`（2箇所）を揃える。
 - 本番URL: https://takusangoukaku-hash.github.io/gourmet-app/lab/
 
+## サブアプリ: 筋トレ（`kintore/`）
+- 部位（胸・背中・肩・腕・腹筋・脚の6つで固定）ごとに「今週やったか」をトグルで管理（オン＝まだ・オフ＝済み）する別 PWA（2026-12-01、利用者の発案。ラボ片付けの筋トレ版）。毎週月曜の朝7時にすべてオンに戻る。詳細は `kintore/README.md`。
+- 3D の体（`kintore/js/body.js`。ライブラリなし・WebGL のレイマーチング）は、やった部位だけ太くなる。太さ = 今週の分 × 0.6 + 過去4週の達成率 × 0.4（`W_NOW`・`PAST_WEEKS`）。
+- 決めた経緯（戻さない）: ①単位は種目ではなく部位 ②リセットは月曜に一斉（部位ごとに「最後から7日」ではない）③重さ・回数は記録しない（PFCログの運動タブと二重になるため）。
+- 本体・diet・lab とはコード・Service Worker・localStorage キー（`kintore.*`）・キャッシュ名（`kintore-*`）を分ける。本体の `APP_VERSION` は変更しない。
+- バージョン: `kintore/js/app.js` の `APP_VERSION`、`kintore/sw.js` の `VERSION` と `SHELL` の `?v=`、`kintore/index.html` の `?v=`（3箇所）を揃える。
+- 本番URL: https://takusangoukaku-hash.github.io/gourmet-app/kintore/
+
 ## サブアプリ: 百名店チェック（`meimon/`）
 - 百名店の一覧を利用者が貼り付け／テキストファイルで取り込み、行った店をチェックする別 PWA（行った／まだ だけ。ログイン・同期・写真・評価は無い）。詳細は `meimon/README.md`。
 - **店名の一覧・点数・口コミ・写真・ロゴをリポジトリに入れない**（公開リポジトリ）。一覧は端末の localStorage にだけ置く。アプリの中に自動で情報を集める処理は作らない。店のデータは外へ送らない。テストの見本も作り物の店名にする。
