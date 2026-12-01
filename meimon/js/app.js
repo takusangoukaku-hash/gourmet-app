@@ -1,12 +1,12 @@
 // =====================================================
 // 百名店チェック: 百名店の一覧を取り込み、行った店をチェックする PWA
-//  - 店のデータはアプリに含めない。利用者が貼り付け／ファイルで取り込み、localStorage にだけ保存する
+//  - 店のデータはアプリに含めない。利用者が貼り付け／ファイルで取り込み、端末の中（一覧は IndexedDB、行った記録は localStorage）にだけ保存する
 //  - lists: meimon.lists.v1 = [{title, shops:[{n, a, p?, c?, x?, u?, h?, t?, r?, o?, w?, q?, m?, g?}]}]（u: 店のページの URL、h: 定休日の文、t: 電話番号、r: 予約サイト、o: 営業時間の文）（p: [緯度, 経度]。x: 1＝店の位置、何も無ければ駅の位置、c: 1＝市の中心のおおよその位置）
 //  - visited: meimon.visited.v1 = {店名 + '\u0000' + 都道府県: 1}（行った店だけ。一覧をまたいで共通＝
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v39';
+const APP_VERSION = 'v40';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
@@ -184,12 +184,51 @@ function posOf(s) {
   if (f) return { p: f, x: 1, c: 0, fixed: 1 };
   return s.p ? { p: s.p, x: s.x ? 1 : 0, c: s.c ? 1 : 0 } : null;
 }
+// 一覧は大きい（約 2MB）ので IndexedDB に置く（v40〜。localStorage は同じサイトの本体などと合わせて約 5MB までで、足りなくなった）。
+// 「行った」・直した位置・読みは小さいので localStorage のまま
+let idbP = null;
+function idb() {
+  if (!idbP) idbP = new Promise((res, rej) => {
+    let rq; try { rq = indexedDB.open('meimon', 1); } catch (e) { return rej(e); }
+    rq.onupgradeneeded = () => { rq.result.createObjectStore('kv'); };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error); rq.onblocked = () => rej(new Error('blocked'));
+    setTimeout(() => rej(new Error('timeout')), 4000);
+  });
+  return idbP;
+}
+const idbGet = (k) => idb().then(db => new Promise((res, rej) => {
+  const rq = db.transaction('kv').objectStore('kv').get(k);
+  rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+}));
+const idbSet = (k, v) => idb().then(db => new Promise((res, rej) => {
+  const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k);
+  tx.oncomplete = () => res(); tx.onerror = tx.onabort = () => rej(tx.error);
+}));
+// 一覧を書く。書けたら localStorage の古い一覧を消す。IndexedDB が使えない端末だけ localStorage へ
+function persistLists() {
+  const text = JSON.stringify(lists);
+  return idbSet('lists', text).then(() => { try { localStorage.removeItem(LISTS_KEY); } catch (e) {} return true; })
+    .catch(() => {
+      try { localStorage.setItem(LISTS_KEY, text); return true; }
+      catch (e) { toast('保存できませんでした ・ 端末の空きが足りないかもしれません'); return false; }
+    });
+}
+// 起動時: localStorage に一覧があればそれ（v39 以前に保存したもの）を IndexedDB へ移す。無ければ IndexedDB から読む
+function bootLists() {
+  let hasLs = false; try { hasLs = localStorage.getItem(LISTS_KEY) != null; } catch (e) {}
+  if (hasLs) { persistLists(); return Promise.resolve(); }
+  return idbGet('lists').then((t) => {
+    if (typeof t !== 'string') return;
+    const a = JSON.parse(t), out = [];
+    if (Array.isArray(a)) for (const l of a) { const c = cleanList(l); if (c) out.push(c); }
+    lists = out;
+  }).catch(() => {});
+}
 function saveAll() {
-  try {
-    localStorage.setItem(LISTS_KEY, JSON.stringify(lists));
-    localStorage.setItem(VISITED_KEY, JSON.stringify(visited));
-    return true;
-  } catch { toast('保存できませんでした ・ 端末の空きが足りないかもしれません'); return false; }
+  persistLists();
+  try { localStorage.setItem(VISITED_KEY, JSON.stringify(visited)); return true; }
+  catch { toast('保存できませんでした ・ 端末の空きが足りないかもしれません'); return false; }
 }
 function saveVisited() {
   try { localStorage.setItem(VISITED_KEY, JSON.stringify(visited)); }
@@ -1568,6 +1607,7 @@ function toast(msg) {
 }
 
 initTabs();
+bootLists().then(() => {
 render();
 // 「行った」の記録は端末にしか無いので、空きが減ったときの自動の削除の対象から外してもらう（断られても何も変わらない）
 setTimeout(() => {
@@ -1581,6 +1621,7 @@ setTimeout(() => {
   const go = () => { if (!view.map) loadMapLib().catch(() => {}); };
   if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 4000 }); else setTimeout(go, 1500);
 })();
+});
 // 版が変わったら知らせる（初めて開いたときは出さない）
 try {
   const prev = localStorage.getItem('meimon.ver');
