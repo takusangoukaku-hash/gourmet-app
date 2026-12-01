@@ -6,7 +6,7 @@
 //    年が替わって一覧を貼り替えても、同じ店が別の一覧にあっても「行った」が残る）
 //  - 取り込んだ文字は textContent / DOM API だけで入れる（innerHTML に入れない）
 // =====================================================
-const APP_VERSION = 'v37';
+const APP_VERSION = 'v38';
 const LISTS_KEY = 'meimon.lists.v1';
 const VISITED_KEY = 'meimon.visited.v1';
 const POS_KEY = 'meimon.pos.v1'; // 自分で直した店の位置 {店名 + '\u0000' + 都道府県: [緯度, 経度]}（一覧の位置より優先。貼り替えても残る）
@@ -375,6 +375,7 @@ function prefOf(a) { return String(a || '').trim().split(/\s+/)[0] || ''; }
 
 // ---------- ホーム ----------
 let homeBody = null;
+let repaintDetail = null; // 一覧の詳細の行を描き直す（読みを直したあと、絞り込みの結果を合わせるため）
 let homeMode = 'genre'; try { if (localStorage.getItem('meimon.home') === 'area') homeMode = 'area'; } catch (e) {}
 function renderHome() {
   const all = totalShops();
@@ -887,6 +888,7 @@ function renderDetail() {
       if ('IntersectionObserver' in window) { rowsIO = new IntersectionObserver((es) => { if (es.some(e => e.isIntersecting)) add(LIST_CHUNK); }, { rootMargin: '600px 0px' }); rowsIO.observe(more); }
     }
   }
+  repaintDetail = paintRows;
   paintChips(); paintRows();
 }
 
@@ -1438,7 +1440,14 @@ function openYomi(s, btn) {
   const k = keyOf(s), cur = ynOf(s);
   const inp = h('input', { type: 'text', maxlength: MAX_YOMI_NAME, placeholder: 'ひらがなで（例 すしみほん）', 'aria-label': '店名の読み', value: cur, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const err = h('p', { class: 'yerr', role: 'alert' });
-  const done = (msg) => { closeSheet(); toast(msg); if (btn) btn.classList.toggle('fixed', !!fixedYomi[k]); }; // 描き直さない（一覧の位置を保つ）
+  const done = (msg) => {
+    closeSheet(); toast(msg);
+    if (btn) btn.classList.toggle('fixed', !!fixedYomi[k]);
+    // 語で探している最中なら結果を描き直す（語が無ければ結果は変わらないので、一覧の位置を保つために描き直さない）
+    if (view.map) return;
+    if (view.list == null) { if (norm(homeQ)) renderHomeBody(); }
+    else if (norm(view.q) && repaintDetail) repaintDetail();
+  };
   const save = () => {
     const v = inp.value.normalize('NFKC').trim();
     if (!v) { if (!fixedYomi[k]) return closeSheet(); delete fixedYomi[k]; saveFixedYomi(); return done('一覧の読みに戻しました'); }
