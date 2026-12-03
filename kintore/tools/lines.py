@@ -1,10 +1,14 @@
 # 筋トレ: 筋肉の線の絵を作る（kintore/data/lines.png）
 #   python3 lines.py <出力 lines.png> [下絵に重ねた確認用の画像の接頭辞]
 # 体の正面と背面の展開図（細い体での位置。横 -0.45〜0.45m・高さ 0〜1.85m）に線を描く。
-# 左半分 = 正面、右半分 = 背面。R = 線の濃さ、G = どの部位の線か（番号 × 40）、B = いつも出す線（目）。
+# 左半分 = 正面、右半分 = 背面。R = 線の濃さ、G = どの部位の線か（番号 × 36。7 = いつも出す形 = 目）、
+# B = 盛り上がりの高さ（線の所が谷 0、線から BULGE mm 離れると頂 255。影を付けて筋肉を丸く見せるのに使う）。
 # 線は右半身（x > 0）だけ書き、左右対称に写す。
 import sys, math
 from PIL import Image, ImageDraw, ImageFilter
+import numpy as np
+
+BULGE = 22                          # 線からこの距離（mm）までを丸く盛り上げる
 
 OUT = sys.argv[1]
 PREVIEW = sys.argv[2] if len(sys.argv) > 2 else None
@@ -121,8 +125,9 @@ def side(strokes, eyes):
     S = SS
     px = lambda x, y: ((x - X0) / (X1 - X0) * W * S, (Y1 - y) / (Y1 - Y0) * H * S)
     mm = W * S / ((X1 - X0) * 1000)                     # 1mm が何 px か
-    cov = Image.new('L', (W * S, H * S), 0); ids = Image.new('L', (W * S, H * S), 0); alw = Image.new('L', (W * S, H * S), 0)
-    dc, di, da = ImageDraw.Draw(cov), ImageDraw.Draw(ids), ImageDraw.Draw(alw)
+    cov = Image.new('L', (W * S, H * S), 0); ids = Image.new('L', (W * S, H * S), 0); alw = None
+    dc, di = ImageDraw.Draw(cov), ImageDraw.Draw(ids)
+    major = Image.new('L', (W * S, H * S), 0); dm = ImageDraw.Draw(major)
     both = []
     for part, w, pts in strokes:
         both.append((part, w, pts))
@@ -131,7 +136,7 @@ def side(strokes, eyes):
         for part, w, pts in both:
             for x, y in spline(pts, 0.006):
                 cx, cy = px(x, y); r = rad * mm
-                di.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(part + 1) * 40)
+                di.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(part + 1) * 36)
     for part, w, pts in both:
         sp = spline(pts)
         for i, (x, y) in enumerate(sp):
@@ -139,11 +144,30 @@ def side(strokes, eyes):
             r = max(0.6, w * mm * 0.5 * (0.25 + 0.75 * math.sin(math.pi * t) ** 0.7))   # 両端を細く
             cx, cy = px(x, y)
             dc.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
-    for poly in eyes:
-        for sgn in (1, -1):
-            da.polygon([px(sgn * x, y) for x, y in poly], fill=255)
+            if w >= 4: dm.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)   # 細い線（筋）は盛り上がりの境にしない
     small = lambda im: im.resize((W, H), Image.LANCZOS)
-    return Image.merge('RGB', (small(cov), ids.resize((W, H), Image.NEAREST), small(alw)))
+    line = small(cov)
+    # 高さ: 線からの距離（少しずつ太らせて数える）を、丸い断面（線の際が急で、離れると平ら）にする
+    R = int(round(BULGE * mm / S))
+    cur = small(major).point(lambda v: 255 if v > 90 else 0)
+    dist = np.where(np.asarray(cur) > 0, 0, R).astype(np.float32)
+    for i in range(1, R):
+        cur = cur.filter(ImageFilter.MaxFilter(3))
+        a = np.asarray(cur) > 0
+        dist = np.where(a & (dist == R), i, dist)
+    t = 1 - dist / R
+    hgt = Image.fromarray((np.sqrt(np.clip(1 - t * t, 0, 1)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2.2))
+    ids = ids.resize((W, H), Image.NEAREST)
+    if eyes:                                            # 目は線と同じ絵に、番号 7 で描く
+        ec = Image.new('L', (W * S, H * S), 0); ei = Image.new('L', (W, H), 0)
+        for poly in eyes:
+            for sgn in (1, -1):
+                ImageDraw.Draw(ec).polygon([px(sgn * x, y) for x, y in poly], fill=255)
+                xs = [px(sgn * x, y)[0] / S for x, y in poly]; ys = [px(sgn * x, y)[1] / S for x, y in poly]
+                ImageDraw.Draw(ei).rectangle([min(xs) - 6, min(ys) - 6, max(xs) + 6, max(ys) + 6], fill=7 * 36)
+        line = Image.composite(small(ec), line, ei.point(lambda v: 255 if v else 0))
+        ids = Image.composite(ei, ids, ei.point(lambda v: 255 if v else 0))
+    return Image.merge('RGB', (line, ids, hgt))
 
 front, back = side(FRONT, EYES), side(BACKV, [])
 atlas = Image.new('RGB', (W * 2, H)); atlas.paste(front, (0, 0)); atlas.paste(back, (W, 0))
@@ -157,5 +181,4 @@ if PREVIEW:   # 下絵（refimg.py の ref-front.png / ref-back.png）に重ね�
         r, g, b = im.resize(ref.size, Image.LANCZOS).split()
         red = Image.new('RGB', ref.size, (255, 30, 30))
         out = Image.composite(red, ref, Image.eval(r, lambda v: min(255, v * 2)))
-        out = Image.composite(Image.new('RGB', ref.size, (30, 30, 255)), out, b)
         out.save(f'{PREVIEW}lines-{name}.png')

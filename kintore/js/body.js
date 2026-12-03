@@ -7,8 +7,8 @@
 //  - 描くのは変わったときだけ（太さの変化・回転のあいだ）。止まっているあいだは GPU を使わない
 // =====================================================
 const Body = (() => {
-  const DATA_URL = 'data/body.bin?v=3';
-  const LINES_URL = 'data/lines.png?v=3';
+  const DATA_URL = 'data/body.bin?v=4';
+  const LINES_URL = 'data/lines.png?v=4';
   const VERT = `
 attribute vec3 aPos;
 attribute vec3 aNor;
@@ -40,7 +40,11 @@ void main() {
   // 漫画の線画のように描く: 白い体・黒い輪郭・筋肉の線（絵を貼る）・黒いパンツ
   const FRAG = `
 precision highp float;
+#define BUMP 9.
+#define SH0 .12
+#define TONE .66
 uniform float uOut;
+uniform float uYaw;
 uniform sampler2D uTex;   // 筋肉の線の絵（左 = 正面、右 = 背面）
 uniform vec3 uLvA;        // 部位の太さ: 胸・背中・肩
 uniform vec3 uLvB;        // 腕・腹筋・脚
@@ -52,26 +56,32 @@ varying float vFB;
 void main() {
   if (uOut > 0.) { gl_FragColor = vec4(.04, .04, .04, 1.); return; }
   vec3 n = normalize(vNor);
-  vec3 lk = normalize(vec3(.5, .55, .65));
-  float sh = smoothstep(-.12, -.02, dot(n, lk));          // 影は2階調
-  if (vRef.y > 1.585) sh = 1.;                              // 頭には影を付けない（のっぺらぼう）
-  float t = smoothstep(.04, .55, vTint);
-  vec3 col = mix(vec3(1.), vec3(1., .62, .42), t * 0.) * mix(.8, 1., sh);
-  float ink = 0.;
-  // 筋肉の線: 鍛えた部位の線だけが出る。体の横（前後の絵の境目）では消す
+  // 線の絵: R = 線、G = 部位の番号（7 = 目）、B = 盛り上がりの高さ。体の横（前後の絵の境目）では消す
   vec2 uv = vec2(clamp((vRef.x + .45) / .9, 0., 1.) * .5 + (vFB < 0. ? .5 : 0.), 1. - vRef.y / 1.85);
   vec3 tx = texture2D(uTex, uv).rgb;
-  float id = floor(tx.g * 255. / 40. + .5);
-  float lv = id < .5 ? 0. : id < 1.5 ? uLvA.x : id < 2.5 ? uLvA.y : id < 3.5 ? uLvA.z : id < 4.5 ? uLvB.x : id < 5.5 ? uLvB.y : uLvB.z;
+  float id = floor(tx.g * 255. / 36. + .5);
+  float lv = id < .5 || id > 6.5 ? 0. : id < 1.5 ? uLvA.x : id < 2.5 ? uLvA.y : id < 3.5 ? uLvA.z : id < 4.5 ? uLvB.x : id < 5.5 ? uLvB.y : uLvB.z;
   float side = smoothstep(.08, .3, abs(vFB));
-  ink = max(ink, tx.r * smoothstep(.03, .45, lv) * side);
-  ink = max(ink, tx.b * side * step(0., vFB));
+  // 鍛えた部位は、線を谷にして筋肉を丸く盛り上げる（高さの傾きで面の向きを変え、影を落とす）
+  float e = 3. / 2048.;
+  vec2 g = vec2(texture2D(uTex, uv + vec2(e, 0.)).b - texture2D(uTex, uv - vec2(e, 0.)).b,
+                texture2D(uTex, uv - vec2(0., e)).b - texture2D(uTex, uv + vec2(0., e)).b);
+  float c = cos(uYaw), s = sin(uYaw);
+  vec3 lk = normalize(vec3(.45, .6, .65));
+  float d0 = dot(n, lk);
+  n = normalize(n - vec3(c * g.x, g.y, -s * g.x) * BUMP * smoothstep(.03, .6, lv) * side);
+  float d1 = dot(n, lk);
+  // 影は2階調: 体の形そのものの影と、盛り上がりの陰（もとの面より暗くなった所だけ）
+  float sh = min(smoothstep(-.06, .0, d0), 1. - (1. - smoothstep(SH0, SH0 + .07, d1)) * smoothstep(.05, .12, d0 - d1));
+  if (vRef.y > 1.585) sh = 1.;                              // 頭には影を付けない（のっぺらぼう）
+  vec3 col = vec3(mix(TONE, 1., sh));
+  float ink = tx.r * side * (id > 6.5 ? step(0., vFB) : smoothstep(.03, .45, lv));
   col = mix(col, vec3(.04), ink);
   if (vRef.y > .738 && vRef.y < .993 && abs(vRef.x) < .21) col = vec3(.1) + vec3(.1) * sh;   // パンツ（腰から太ももの途中まで。腕と手は外側なので入らない）
   gl_FragColor = vec4(col, 1.);
 }`;
 
-  const N = 6, OUTLINE = 0.009;
+  const N = 6, OUTLINE = 0.009, GAIN = 1.35;   // GAIN = 太くなる分を強める倍率（部位の差をはっきり）
   let gl = null, canvas = null, uYaw, uAspect, uH, uOut, uLvA, uLvB;
   let mesh = null;        // { v, f, base, idx, parts: [{ ids, d, w }] }
   let pos = null, nor = null, tint = null, bufPos, bufNor, bufTint, bufCloth;
@@ -183,7 +193,7 @@ void main() {
     const { base, idx, parts, v } = mesh;
     pos.set(base); tint.fill(0);
     for (let p = 0; p < N; p++) {
-      const k = cur[p]; if (k <= 0) continue;
+      const k = cur[p] * GAIN; if (k <= 0) continue;
       const { ids, d, w } = parts[p];
       for (let i = 0; i < ids.length; i++) {
         const o = ids[i] * 3, j = i * 3;
