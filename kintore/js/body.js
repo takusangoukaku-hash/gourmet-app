@@ -12,50 +12,61 @@ const Body = (() => {
 attribute vec3 aPos;
 attribute vec3 aNor;
 attribute float aTint;  // 鍛えた部位の色の強さ
+attribute vec2 aRef;     // 細い体での位置（横 m・高さ 0〜1）。パンツの範囲を決める
 uniform float uYaw;
 uniform float uAspect;
 uniform float uH;
+uniform float uOut;     // 輪郭線の太さ（m）。0 なら体そのもの
 varying vec3 vNor;
-varying vec3 vView;
+varying vec3 vPos;
 varying float vTint;
+varying vec2 vRef;
 void main() {
   float c = cos(uYaw), s = sin(uYaw);
   mat3 R = mat3(c, 0., -s, 0., 1., 0., s, 0., c);
-  vec3 p = R * (aPos - vec3(0., uH * .5, 0.));
+  vec3 p = R * (aPos + aNor * uOut - vec3(0., uH * .5, 0.));
   vNor = R * aNor;
   vec3 e = vec3(p.x, p.y, p.z - 4.6);   // 視点は正面 4.6m
-  vView = -e;
+  vPos = e;
   float f = 4.6 / (uH * .54);              // 身長より少し広い範囲が画面いっぱい
   float d = -e.z;                         // 奥行き 3〜6m を深度に
   gl_Position = vec4(e.x * f / uAspect, e.y * f, ((d - 3.) * 2. / 3. - 1.) * d, d);
-  vTint = aTint;
+  vTint = aTint; vRef = aRef;
 }`;
+  // 漫画の線画のように描く: 白い体・黒い輪郭・筋肉の溝に線・黒いパンツ
   const FRAG = `
-precision mediump float;
+#ifdef GL_OES_standard_derivatives
+#extension GL_OES_standard_derivatives : enable
+#endif
+precision highp float;
+uniform float uOut;
 varying vec3 vNor;
-varying vec3 vView;
+varying vec3 vPos;
 varying float vTint;
+varying vec2 vRef;
 void main() {
-  vec3 n = normalize(vNor), v = normalize(vView);
-  vec3 lk = normalize(vec3(.55, .6, .65));    // 斜め上からの主な光（筋肉の凹凸に影を作る）
-  vec3 lf = normalize(vec3(-.75, .15, .45));  // 反対側からの弱い光
-  float dif = max(dot(n, lk), 0.);
-  float fil = max(dot(n, lf), 0.);
-  float top = .5 + .5 * n.y;
-  float fre = pow(1. - max(dot(n, v), 0.), 3.);
-  float spe = pow(max(dot(n, normalize(lk + v)), 0.), 28.);
+  if (uOut > 0.) { gl_FragColor = vec4(.04, .04, .04, 1.); return; }
+  vec3 n = normalize(vNor);
+  vec3 lk = normalize(vec3(.5, .55, .65));
+  float sh = smoothstep(-.12, -.02, dot(n, lk));          // 影は2階調
   float t = smoothstep(.04, .55, vTint);
-  vec3 skin = mix(vec3(.93, .93, .95), vec3(1., .2, .05), t);
-  vec3 col = skin * (.16 + .2 * top + .8 * dif + .2 * fil);
-  col += vec3(.7, .78, .95) * fre * .12;
-  col += vec3(1.) * spe * .12;
-  gl_FragColor = vec4(pow(col, vec3(.4545)), 1.);
-}`;
+  vec3 col = mix(vec3(1.), vec3(1., .62, .42), t * 0.) * mix(.8, 1., sh);
+  float ink = 0.;
+#ifdef GL_OES_standard_derivatives
+  // へこんだ溝（筋肉の境目）に線を引く: 曲がり具合を m 単位で測る
+  vec3 px = dFdx(vPos), py = dFdy(vPos), nx = dFdx(n), ny = dFdy(n);
+  float k = -(dot(nx, px) + dot(ny, py)) / max(dot(px, px) + dot(py, py), 1e-9);
+  ink = smoothstep(KLO, KHI, k) * (1. - smoothstep(.855, .875, vRef.y));
+#endif
+  col = mix(col, vec3(.04), ink);
+  if (vRef.y > .335 && vRef.y < .545 && abs(vRef.x) < .21) col = vec3(.1) + vec3(.1) * sh;   // パンツ（腰から太ももの途中まで。腕と手は外側なので入らない）
+  gl_FragColor = vec4(col, 1.);
+}`.replace('KLO', (window.__klo || 11).toFixed(1)).replace('KHI', (window.__khi || 22).toFixed(1));
 
-  const N = 6;
-  let gl = null, canvas = null, uYaw, uAspect, uH;
+  const N = 6, OUTLINE = 0.009;
+  let gl = null, canvas = null, uYaw, uAspect, uH, uOut;
   let mesh = null;        // { v, f, base, idx, parts: [{ ids, d, w }] }
-  let pos = null, nor = null, tint = null, bufPos, bufNor, bufTint;
+  let pos = null, nor = null, tint = null, bufPos, bufNor, bufTint, bufCloth;
   let cur = new Float32Array(N), from = new Float32Array(N), to = new Float32Array(N);
   let tweenAt = 0, shapeDirty = true;
   const TWEEN_MS = 900;
@@ -91,6 +102,7 @@ void main() {
   }
 
   function setup() {
+    gl.getExtension('OES_standard_derivatives');
     const pr = gl.createProgram();
     gl.attachShader(pr, compile(gl.VERTEX_SHADER, VERT));
     gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, FRAG));
@@ -100,6 +112,7 @@ void main() {
     uYaw = gl.getUniformLocation(pr, 'uYaw');
     uAspect = gl.getUniformLocation(pr, 'uAspect');
     uH = gl.getUniformLocation(pr, 'uH');
+    uOut = gl.getUniformLocation(pr, 'uOut');
     const attr = (name, size) => {
       const b = gl.createBuffer(), loc = gl.getAttribLocation(pr, name);
       gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -107,14 +120,17 @@ void main() {
       gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
       return b;
     };
-    bufPos = attr('aPos', 3); bufNor = attr('aNor', 3); bufTint = attr('aTint', 1);
-    gl.enable(gl.DEPTH_TEST);
+    bufPos = attr('aPos', 3); bufNor = attr('aNor', 3); bufTint = attr('aTint', 1); bufCloth = attr('aRef', 2);
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.frontFace(gl.CW);   // このメッシュの面は時計回りが表
     gl.clearColor(0, 0, 0, 0);
     if (mesh) upload();
   }
   function upload() {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
+    const cl = new Float32Array(mesh.v * 2), b = mesh.base;
+    for (let i = 0; i < mesh.v; i++) { cl[i * 2] = b[i * 3]; cl[i * 2 + 1] = b[i * 3 + 1] / mesh.height; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufCloth); gl.bufferData(gl.ARRAY_BUFFER, cl, gl.STATIC_DRAW);
     shapeDirty = true;
   }
 
@@ -164,7 +180,7 @@ void main() {
       nor[c] += nx; nor[c + 1] += ny; nor[c + 2] += nz;
     }
     for (let i = 0; i < v * 3; i += 3) {
-      const l = Math.hypot(nor[i], nor[i + 1], nor[i + 2]) || 1;
+      const l = -(Math.hypot(nor[i], nor[i + 1], nor[i + 2]) || 1);   // 面は時計回りが表なので、外向きにするため符号を返す
       nor[i] /= l; nor[i + 1] /= l; nor[i + 2] /= l;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, bufPos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
@@ -199,6 +215,9 @@ void main() {
     gl.uniform1f(uYaw, yaw);
     gl.uniform1f(uAspect, w / h);
     gl.uniform1f(uH, mesh.height);
+    gl.cullFace(gl.BACK); gl.uniform1f(uOut, 0);
+    gl.drawElements(gl.TRIANGLES, mesh.idx.length, gl.UNSIGNED_SHORT, 0);
+    gl.cullFace(gl.FRONT); gl.uniform1f(uOut, OUTLINE);   // 少し膨らませた裏側を黒で描く = 輪郭線
     gl.drawElements(gl.TRIANGLES, mesh.idx.length, gl.UNSIGNED_SHORT, 0);
     if (more) request();
   }
