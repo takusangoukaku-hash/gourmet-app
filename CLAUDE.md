@@ -383,9 +383,10 @@ Firebase(Auth/Firestore/Storage) でクラウド同期・SNS機能。詳細は R
 ## サブアプリ: 筋トレ（`kintore/`）
 - 部位（胸・背中・肩・腕・腹筋・脚の6つで固定）ごとに「今週やったか」をトグルで管理（オン＝まだ・オフ＝済み）する別 PWA（2026-12-01、利用者の発案。ラボ片付けの筋トレ版）。毎週月曜の朝7時にすべてオンに戻る。詳細は `kintore/README.md`。
 - 3D の体（`kintore/js/body.js`。ライブラリなし・WebGL）は、やった部位だけ太くなる。太さ = 今週の分 × 0.6 + 過去4週の達成率 × 0.4（`W_NOW`・`PAST_WEEKS`）。v2〜 形は本物の人体のメッシュ `kintore/data/body.bin`（細い体の頂点＋部位ごとの「太くなる分」6組。Anny＝NAVER の人体モデル・Apache 2.0 から `kintore/tools/export_body.py` で書き出し。アプリは実行時に Anny を使わない）。v1 の数式の体（距離関数のレイマーチング）は「もう少しリアルに」という利用者の希望でやめた。戻さない。
+- 体の見た目（v3〜）: 利用者が示した参考（白い体に黒い線の漫画調）に合わせた線画風＝白い体・黒い輪郭線・2階調の影・黒いパンツ・灰色の地・顔は目だけ。筋肉の線は絵 `kintore/data/lines.png`（左 = 正面・右 = 背面の展開図。R = 線、G = 部位の番号、B = 目）を細い体での位置で貼り、鍛えた部位の線だけを出す。線を足す・直すときは `kintore/tools/lines.py` の `FRONT`・`BACKV`（右半身の座標）を直して作り直す。v2 の陰影つきの体・橙の色づけはやめた。戻さない。
 - 決めた経緯（戻さない）: ①単位は種目ではなく部位 ②リセットは月曜に一斉（部位ごとに「最後から7日」ではない）③重さ・回数は記録しない（PFCログの運動タブと二重になるため）。
 - 本体・diet・lab とはコード・Service Worker・localStorage キー（`kintore.*`）・キャッシュ名（`kintore-*`）を分ける。本体の `APP_VERSION` は変更しない。
-- バージョン: `kintore/js/app.js` の `APP_VERSION`、`kintore/sw.js` の `VERSION` と `SHELL` の `?v=`、`kintore/index.html` の `?v=`（3箇所）、`kintore/js/body.js` の `DATA_URL` の `?v=` を揃える。
+- バージョン: `kintore/js/app.js` の `APP_VERSION`、`kintore/sw.js` の `VERSION` と `SHELL` の `?v=`、`kintore/index.html` の `?v=`（3箇所）、`kintore/js/body.js` の `DATA_URL`・`LINES_URL` の `?v=` を揃える。
 - 本番URL: https://takusangoukaku-hash.github.io/gourmet-app/kintore/
 
 ## サブアプリ: 百名店チェック（`meimon/`）

@@ -5,7 +5,7 @@
 //  - 重さ・回数は記録しない（PFCログの運動タブの役目）
 //  - データは localStorage（kintore.v1）のみ
 // =====================================================
-const APP_VERSION = 'v2';
+const APP_VERSION = 'v3';
 const KEY = 'kintore.v1';
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 

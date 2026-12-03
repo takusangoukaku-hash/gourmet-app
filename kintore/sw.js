@@ -3,13 +3,14 @@
 //  - ネットワーク優先（更新を即反映、オフライン時はキャッシュ）
 //  - 更新時に消すのは kintore- のキャッシュだけ
 // =====================================================
-const VERSION = 'v2'; // 3D の体を本物の人体のメッシュに（data/body.bin。Anny から書き出し）
+const VERSION = 'v3'; // 3D の体を線画風に（白い体・黒い輪郭線）。筋肉の線は絵 data/lines.png を貼り、鍛えた部位だけ出す
 const CACHE = 'kintore-' + VERSION;
 
 // index.html の ?v= と揃える
 const SHELL = [
-  './', './index.html', './css/style.css?v=2', './js/body.js?v=2', './js/app.js?v=2',
-  './data/body.bin?v=2',
+  './', './index.html', './css/style.css?v=3', './js/body.js?v=3', './js/app.js?v=3',
+  './data/body.bin?v=3',
+  './data/lines.png?v=3',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
