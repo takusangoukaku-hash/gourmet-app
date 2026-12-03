@@ -54,6 +54,7 @@ void main() {
   vec3 n = normalize(vNor);
   vec3 lk = normalize(vec3(.5, .55, .65));
   float sh = smoothstep(-.12, -.02, dot(n, lk));          // 影は2階調
+  if (vRef.y > 1.585) sh = 1.;                              // 頭には影を付けない（のっぺらぼう）
   float t = smoothstep(.04, .55, vTint);
   vec3 col = mix(vec3(1.), vec3(1., .62, .42), t * 0.) * mix(.8, 1., sh);
   float ink = 0.;
