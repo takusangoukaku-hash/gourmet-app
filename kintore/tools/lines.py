@@ -8,7 +8,7 @@ import sys, math
 from PIL import Image, ImageDraw, ImageFilter
 import numpy as np
 
-BULGE = 22                          # 線からこの距離（mm）までを丸く盛り上げる
+BULGE = 34                          # 線からこの距離（mm）までを丸く盛り上げる
 
 OUT = sys.argv[1]
 PREVIEW = sys.argv[2] if len(sys.argv) > 2 else None
@@ -144,7 +144,7 @@ def side(strokes, eyes):
             r = max(0.6, w * mm * 0.5 * (0.25 + 0.75 * math.sin(math.pi * t) ** 0.7))   # 両端を細く
             cx, cy = px(x, y)
             dc.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
-            if w >= 4: dm.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)   # 細い線（筋）は盛り上がりの境にしない
+            if w >= 5: dm.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)   # 細い線（筋）は盛り上がりの境にしない
     small = lambda im: im.resize((W, H), Image.LANCZOS)
     line = small(cov)
     # 高さ: 線からの距離（少しずつ太らせて数える）を、丸い断面（線の際が急で、離れると平ら）にする
@@ -156,7 +156,7 @@ def side(strokes, eyes):
         a = np.asarray(cur) > 0
         dist = np.where(a & (dist == R), i, dist)
     t = 1 - dist / R
-    hgt = Image.fromarray((np.sqrt(np.clip(1 - t * t, 0, 1)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2.2))
+    hgt = Image.fromarray((np.sqrt(np.clip(1 - t * t, 0, 1)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(5))
     ids = ids.resize((W, H), Image.NEAREST)
     if eyes:                                            # 目は線と同じ絵に、番号 7 で描く
         ec = Image.new('L', (W * S, H * S), 0); ei = Image.new('L', (W, H), 0)

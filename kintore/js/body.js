@@ -7,8 +7,8 @@
 //  - 描くのは変わったときだけ（太さの変化・回転のあいだ）。止まっているあいだは GPU を使わない
 // =====================================================
 const Body = (() => {
-  const DATA_URL = 'data/body.bin?v=4';
-  const LINES_URL = 'data/lines.png?v=4';
+  const DATA_URL = 'data/body.bin?v=5';
+  const LINES_URL = 'data/lines.png?v=5';
   const VERT = `
 attribute vec3 aPos;
 attribute vec3 aNor;
@@ -40,9 +40,9 @@ void main() {
   // 漫画の線画のように描く: 白い体・黒い輪郭・筋肉の線（絵を貼る）・黒いパンツ
   const FRAG = `
 precision highp float;
-#define BUMP 9.
-#define SH0 .12
-#define TONE .66
+#define BUMP 5.
+#define SHADE .5
+#define TONE .5
 uniform float uOut;
 uniform float uYaw;
 uniform sampler2D uTex;   // 筋肉の線の絵（左 = 正面、右 = 背面）
@@ -63,7 +63,7 @@ void main() {
   float lv = id < .5 || id > 6.5 ? 0. : id < 1.5 ? uLvA.x : id < 2.5 ? uLvA.y : id < 3.5 ? uLvA.z : id < 4.5 ? uLvB.x : id < 5.5 ? uLvB.y : uLvB.z;
   float side = smoothstep(.08, .3, abs(vFB));
   // 鍛えた部位は、線を谷にして筋肉を丸く盛り上げる（高さの傾きで面の向きを変え、影を落とす）
-  float e = 3. / 2048.;
+  float e = 5. / 2048.;
   vec2 g = vec2(texture2D(uTex, uv + vec2(e, 0.)).b - texture2D(uTex, uv - vec2(e, 0.)).b,
                 texture2D(uTex, uv - vec2(0., e)).b - texture2D(uTex, uv + vec2(0., e)).b);
   float c = cos(uYaw), s = sin(uYaw);
@@ -71,8 +71,9 @@ void main() {
   float d0 = dot(n, lk);
   n = normalize(n - vec3(c * g.x, g.y, -s * g.x) * BUMP * smoothstep(.03, .6, lv) * side);
   float d1 = dot(n, lk);
-  // 影は2階調: 体の形そのものの影と、盛り上がりの陰（もとの面より暗くなった所だけ）
-  float sh = min(smoothstep(-.06, .0, d0), 1. - (1. - smoothstep(SH0, SH0 + .07, d1)) * smoothstep(.05, .12, d0 - d1));
+  // 影はぼかす: 体の形そのものの影（面が光から背くほど暗い）と、盛り上がりの陰（もとの面より暗くなった分）
+  float sh = mix(SHADE, 1., smoothstep(-.25, .8, d1));
+  sh = (sh - TONE) / (1. - TONE);
   if (vRef.y > 1.585) sh = 1.;                              // 頭には影を付けない（のっぺらぼう）
   vec3 col = vec3(mix(TONE, 1., sh));
   float ink = tx.r * side * (id > 6.5 ? step(0., vFB) : smoothstep(.03, .45, lv));
@@ -81,7 +82,7 @@ void main() {
   gl_FragColor = vec4(col, 1.);
 }`;
 
-  const N = 6, OUTLINE = 0.009, GAIN = 1.35;   // GAIN = 太くなる分を強める倍率（部位の差をはっきり）
+  const N = 6, OUTLINE = 0.009, GAIN = 1.15;   // GAIN = 太くなる分を強める倍率（部位の差をはっきり）
   let gl = null, canvas = null, uYaw, uAspect, uH, uOut, uLvA, uLvB;
   let mesh = null;        // { v, f, base, idx, parts: [{ ids, d, w }] }
   let pos = null, nor = null, tint = null, bufPos, bufNor, bufTint, bufCloth;
