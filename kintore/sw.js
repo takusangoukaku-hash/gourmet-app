@@ -3,12 +3,13 @@
 //  - ネットワーク優先（更新を即反映、オフライン時はキャッシュ）
 //  - 更新時に消すのは kintore- のキャッシュだけ
 // =====================================================
-const VERSION = 'v1'; // 最初の版（部位ごとのトグル・月曜の朝7時にすべてオン・3D の体）
+const VERSION = 'v2'; // 3D の体を本物の人体のメッシュに（data/body.bin。Anny から書き出し）
 const CACHE = 'kintore-' + VERSION;
 
 // index.html の ?v= と揃える
 const SHELL = [
-  './', './index.html', './css/style.css?v=1', './js/body.js?v=1', './js/app.js?v=1',
+  './', './index.html', './css/style.css?v=2', './js/body.js?v=2', './js/app.js?v=2',
+  './data/body.bin?v=2',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 

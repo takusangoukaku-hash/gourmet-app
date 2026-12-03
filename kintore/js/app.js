@@ -5,7 +5,7 @@
 //  - 重さ・回数は記録しない（PFCログの運動タブの役目）
 //  - データは localStorage（kintore.v1）のみ
 // =====================================================
-const APP_VERSION = 'v1';
+const APP_VERSION = 'v2';
 const KEY = 'kintore.v1';
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 
@@ -294,6 +294,7 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') clos
 })();
 
 // 3D の体（描けない端末では枠ごと隠す。一覧はそのまま使える）
+$('#body').addEventListener('bodyfail', () => { $('#stage').hidden = true; });   // 形のデータを読めなかった
 if (Body.init($('#body'))) Body.drag($('#stage'));
 else $('#stage').hidden = true;
 
