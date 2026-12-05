@@ -232,11 +232,11 @@ const Register = (() => {
 
     $('#save-btn').addEventListener('click', save);
     // 行きたい店として保存（店舗名だけでOK。訪問を記録すると自動で外れる）
-    // v372〜 「その他」の一覧に畳んだ（記録せずに行きたい店へ ／ あとで記録＝写真があるときだけ）
+    // v372〜 「その他」の一覧に畳んだ（記録せずに行きたい店へ）。v435〜 下書きは「記録する」の左の見えるボタン #draft-btn
     $('#reg-more-row').addEventListener('click', () => Views.openActionSheet([
       { label: '記録せずに行きたい店へ', onClick: saveWish },
-      ...(pendingPhotos.length ? [{ label: 'あとで記録（写真だけ保存）', onClick: saveLater }] : []),
     ]));
+    $('#draft-btn').addEventListener('click', saveDraft);
     $('#drafts-btn').addEventListener('click', openDrafts);
     // v408: 入力の途中で裏に回ったら自動で下書きを残す（iPhone は裏のアプリを黙って終わらせるので、戻ると入力が消えていた）。
     //   前面に戻ってアプリが生きていれば消す（入力はそのまま残っている）。終わらされていたら次の起動で戻す（restoreAutoDraft）
@@ -355,33 +355,50 @@ const Register = (() => {
     resetForm();
   }
 
-  // いまの写真を評価なしで下書き保存（食事中はサッと撮るだけ）
-  async function saveLater() {
-    if (!pendingPhotos.length) { App.toast('先に写真を撮ってください'); return; }
-    const btn = $('#reg-more-row');
-    btn.disabled = true;
+  // 下書きに保存（v435〜。v434 までの「あとで記録」は写真だけを残し、店名・★・ひとことは捨てていた）。
+  //   いま入っているもの全部（写真・店名・選んだ店・★・ジャンル・ひとこと・日付・住所など）を端末の中に残す。写真が無くても残せる。
+  //   下書きから開いて直したときは同じ下書きを上書きする。端末の中だけ（クラウドには同期しない）
+  async function saveDraft() {
+    if (saving) return;
+    if (!isDirty()) { App.toast('写真か店名を入れてください'); Views.shake($('#f-shop-name')); return; }
+    const btn = $('#draft-btn'), saveBtn = $('#save-btn');
+    btn.disabled = true; saveBtn.disabled = true; saving = true;
     try {
       const photos = [];
       for (const p of pendingPhotos) {
-        const blob = await Api.compressImage(p.file); // 端末容量のため圧縮して保存
-        photos.push({ blob, hash: p.hash || '' });
+        // 下書きから戻した写真は圧縮済みなので、そのまま（下書きを直すたびに画質を落とさない）
+        const blob = p.fromDraft ? p.file : await Api.compressImage(p.file); // 端末容量のため圧縮して保存
+        photos.push({ blob, hash: p.hash || '', t: p.exifTime ? p.exifTime.getTime() : 0 });
       }
-      await Store.addDraft({
+      const id = activeDraftId && activeDraftId !== AUTO_DRAFT ? activeDraftId : null;
+      let createdAt = Date.now();
+      if (id) { try { const old = await Store.getDraft(id); if (old && old.createdAt) createdAt = old.createdAt; } catch { /* noop */ } }
+      await Store.addDraft(Object.assign(id ? { id } : {}, {
+        createdAt,
         datetime: (visitDate || toLocalInput(new Date())),
+        name: $('#f-shop-name').value.trim().slice(0, 100),
+        rating: currentRating || 0,
+        comment: $('#f-comment').value.trim(),
+        genres: [...selectedDishGenres],
+        shopGenre: derivedShopGenre || '',
+        sel: selected ? JSON.parse(JSON.stringify(selected)) : null, // 選んだ店（登録済みの店の id・候補の位置や出典）
         lat: lastGps ? lastGps.lat : null,
         lon: lastGps ? lastGps.lon : null,
+        gpsPhoto: !!(lastGps && lastGpsFromPhoto),
         address: $('#f-address').value.trim(),
         station: $('#f-station').value.trim(),
+        pref: $('#f-pref').value.trim(),
+        city: $('#f-city').value.trim(),
         photos,
-      });
-      App.toast('下書きに保存しました。あとで評価を入力して完成できます');
+      }));
+      App.toast('下書きに保存しました');
       resetForm();
       await refreshDraftsBanner();
-      App.switchTab('profile');
     } catch (e) {
-      console.error(e); App.toast('下書きの保存に失敗しました');
+      console.error(e);
+      App.toast(Store.isQuotaError(e) ? Store.QUOTA_MSG : '下書きの保存に失敗しました', Store.isQuotaError(e) ? 6000 : undefined);
     } finally {
-      btn.disabled = false;
+      saving = false; btn.disabled = false; saveBtn.disabled = false;
     }
   }
 
@@ -392,7 +409,7 @@ const Register = (() => {
     ov.className = 'modal drafts-modal';
     ov.innerHTML = `<div class="modal-box">
         <button type="button" class="modal-close dr-close" aria-label="閉じる">${Views.icons.x}</button>
-        <h2 class="vl-title">下書き（あとで記録）</h2>
+        <h2 class="vl-title">下書き</h2>
         <div class="dr-body"></div>
       </div>`;
     const body = ov.querySelector('.dr-body');
@@ -407,13 +424,16 @@ const Register = (() => {
         const url = d.photos && d.photos[0] ? URL.createObjectURL(d.photos[0].blob) : '';
         if (url) urls.push(url);
         const when = d.datetime ? Views.fmtDate(d.datetime) : (d.createdAt ? Views.fmtDate(new Date(d.createdAt).toISOString()) : ''); // v414: 日付の決まっていない下書きは残した日 // v394: 日付の書き方を揃える（11月3日）
+        // v435: 店名のある下書きは店名を見出しに。無い項目（評価など）は出さない
+        const nm = d.name ? esc(String(d.name).slice(0, 40)) : '';
+        const sub = [nm ? when : '', (d.photos || []).length > 1 ? '写真' + d.photos.length + '枚' : '', d.station ? esc(d.station) : '', Number(d.rating) > 0 ? '★' + Number(d.rating).toFixed(1) : ''].filter(Boolean).join(' ・ ');
         return `<div class="draft-row" data-id="${d.id}">
             <div class="draft-thumb">${url ? `<img src="${url}" alt="">` : Views.icons.dish}</div>
             <div class="draft-main">
-              <div class="draft-when">${when}${(d.photos || []).length > 1 ? '　写真' + d.photos.length + '枚' : ''}</div>
-              <div class="draft-sub">${d.name ? esc(String(d.name).slice(0, 40)) + '　' : ''}${d.station ? esc(d.station) + '　' : ''}${Number(d.rating) > 0 ? '★' + Number(d.rating).toFixed(1) : '評価はまだ未入力'}</div>
+              <div class="draft-when">${nm || when}</div>
+              ${sub ? `<div class="draft-sub">${sub}</div>` : ''}
             </div>
-            <button type="button" class="btn small primary dr-do" data-id="${d.id}">記録する</button>
+            <button type="button" class="btn small primary dr-do" data-id="${d.id}">続きを書く</button>
             <button type="button" class="btn small danger dr-del" data-id="${d.id}">削除</button>
           </div>`;
       }).join('');
@@ -440,14 +460,24 @@ const Register = (() => {
       // v393: 下書きの日付を exifTime に持たせ、写真を外したときの日付の再計算で消えないようにする
       // v414: 自動の下書きは写真ごとの撮影日（t）を持つ
       const exifTime = ph.t != null ? (ph.t ? new Date(ph.t) : null) : (dd ? new Date(dd + 'T12:00:00') : null);
-      pendingPhotos.push({ file, url: URL.createObjectURL(ph.blob), type: 'dish', hash: ph.hash || '', exifTime });
+      pendingPhotos.push({ file, url: URL.createObjectURL(ph.blob), type: 'dish', hash: ph.hash || '', exifTime, fromDraft: true });
     }
     visitDate = dd || earliestPhotoDate();
-    if (d.lat != null && d.lon != null) { lastGps = { lat: d.lat, lon: d.lon }; lastGpsFromPhoto = false; } // v393: 下書きの位置の出どころは不明＝写真由来とは扱わない
+    if (d.lat != null && d.lon != null) { lastGps = { lat: d.lat, lon: d.lon }; lastGpsFromPhoto = d.gpsPhoto === true; } // v393: 出どころの分からない下書きの位置は写真由来とは扱わない（v435〜 控えてあればそれに従う）
+    // v435: 選んだ店も戻す。登録済みの店は今もあればその店に（消されていたら店名だけ残る）、候補から選んだ店は位置・出典ごと
+    let pickedShown = false;
+    if (d.sel && typeof d.sel === 'object') {
+      if (d.sel.existingShopId) { const sh = Store.getShop(d.sel.existingShopId); if (sh) { chooseExisting(sh); pickedShown = true; } }
+      else { selected = Object.assign({}, d.sel, { existingShopId: null }); pickedShown = true; }
+    }
+    if (d.shopGenre) derivedShopGenre = String(d.shopGenre);
     if (d.address) $('#f-address').value = d.address;
     if (d.station) $('#f-station').value = d.station;
+    if (d.pref) $('#f-pref').value = String(d.pref).slice(0, 10);
+    if (d.city) $('#f-city').value = String(d.city).slice(0, 50);
     // v408: 自動の下書きは店名・★・ひとこと・ジャンルも戻す
-    if (d.name) { $('#f-shop-name').value = String(d.name).slice(0, 100); forceStep2 = true; }
+    // 登録済みの店を戻したときは店名を今の店の名前のままにする（下書きのあとで店名を直していても、古い名前で上書きしない）
+    if (d.name) { if (!(selected && selected.existingShopId)) $('#f-shop-name').value = String(d.name).slice(0, 100); forceStep2 = true; }
     if (d.liteOf) forceStep2 = true; // v415: 写真の戻らなかった自動の下書きも記録の画面（2枚目）へ。★だけでも見えるように
     if (Number(d.rating) > 0) mountTasteStars(Math.min(5, Number(d.rating)));
     if (d.comment) { $('#f-comment').value = String(d.comment).slice(0, 2000); $('#reg-comment').classList.remove('hidden'); }
@@ -456,8 +486,8 @@ const Register = (() => {
     renderPreviews(); syncMeta();
     App.switchTab('register');
     window.scrollTo({ top: 0 });
-    // 位置情報があれば周辺の店舗候補を出す（入力の手間を減らす）
-    if (lastGps) loadCandidates(lastGps.lat, lastGps.lon).catch(() => {});
+    // 位置情報があれば周辺の店舗候補を出す（入力の手間を減らす）。店を選んである・店名を打ってある下書きでは、自動で選び直さないよう出さない（v435）
+    if (lastGps && !pickedShown && !d.name) loadCandidates(lastGps.lat, lastGps.lon).catch(() => {});
     return true;
   }
 

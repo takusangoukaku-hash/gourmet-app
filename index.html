@@ -23,7 +23,7 @@
 <!-- 見出しの書体は描画を止めずに後から読む（v370〜。読めるまでは代替の太字） -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@700&display=swap" media="print" onload="this.media='all'">
 <!-- ?v= はアプリのバージョンと合わせて更新する（古いキャッシュの混在防止） -->
-<link rel="stylesheet" href="css/style.css?v=434">
+<link rel="stylesheet" href="css/style.css?v=435">
 </head>
 <body>
 
@@ -50,7 +50,7 @@
   <!-- 写真は＋ボタンのカメラ／写真から選択で取得。入力欄はプログラムから使う -->
   <input type="file" id="photo-input" accept="image/*" multiple hidden>
   <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
-  <button type="button" id="drafts-btn" class="drafts-banner hidden"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> 下書き <b id="drafts-count">0</b> 件 — タップして記録を完成</button>
+  <button type="button" id="drafts-btn" class="drafts-banner hidden"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> 下書き <b id="drafts-count">0</b> 件 ・ 続きを書く</button>
   <!-- 登録は2段階（v337〜）: 1枚目「写真を選ぶ」(#reg-pick) → 2枚目「記録」(#record-card)。
        写真があるか、店名が入っていれば2枚目になる（#view-register.step2） -->
   <div class="reg-title">
@@ -121,13 +121,13 @@
           <input type="text" id="f-city">
         </label>
       </div>
-      <!-- v372〜 「記録せずに行きたい店へ」「あとで記録」は「その他」の一覧に畳んだ -->
+      <!-- v372〜 「記録せずに行きたい店へ」は「その他」の一覧に畳んだ（下書きは v435〜 下の「下書き」ボタン） -->
       <button type="button" id="reg-more-row" class="reg-row full"><span class="ri"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>その他</span><span class="chev">›</span></button>
     </div>
     <div id="save-hint" class="save-hint hidden"></div>
   </div>
   <!-- 記録ボタンはタブバーの上に固定（2枚目のときだけ） -->
-  <div class="reg-sticky"><button id="save-btn" class="btn primary big">記録する</button></div>
+  <div class="reg-sticky"><div class="reg-sticky-in"><button type="button" id="draft-btn" class="btn big">下書き</button><button id="save-btn" class="btn primary big">記録する</button></div></div>
 </section>
 
 <!-- ========== ホーム／フィード（フォロー中の投稿） ========== -->
@@ -679,12 +679,12 @@
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
 <!-- 地図(MapLibre)・EXIF(exifr)・グラフ(Chart.js)は必要になった画面で読み込む（js/app.js の loadLib。バージョン固定＋integrity付き） -->
-<script src="js/store.js?v=434"></script>
-<script src="js/api.js?v=434"></script>
-<script src="js/cloud.js?v=434"></script>
-<script src="js/register.js?v=434"></script>
-<script src="js/import.js?v=434"></script>
-<script src="js/views.js?v=434"></script>
-<script src="js/app.js?v=434"></script>
+<script src="js/store.js?v=435"></script>
+<script src="js/api.js?v=435"></script>
+<script src="js/cloud.js?v=435"></script>
+<script src="js/register.js?v=435"></script>
+<script src="js/import.js?v=435"></script>
+<script src="js/views.js?v=435"></script>
+<script src="js/app.js?v=435"></script>
 </body>
 </html>

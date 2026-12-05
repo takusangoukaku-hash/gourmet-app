@@ -2249,3 +2249,10 @@ body.msh-open .map-panel { visibility: hidden; } /* 店シートを開いてい�
   .shake, .pop .heart-ic { animation: none; }
   .action-sheet .as-box, .as-box { animation: asSlideUp .18s ease-out; }
 }
+/* ---------- v435: 記録の画面の「下書き」ボタン（「記録する」の左） ---------- */
+.reg-sticky .reg-sticky-in { display: flex; gap: 8px; max-width: 560px; margin: 0 auto; pointer-events: auto; }
+.reg-sticky .reg-sticky-in .btn { display: flex; margin: 0; max-width: none; }
+.reg-sticky #save-btn { flex: 1; width: auto; min-width: 0; }
+.reg-sticky #draft-btn { flex: 0 0 auto; width: auto; padding: 0 18px; background: var(--card); color: var(--text); white-space: nowrap; }
+.draft-when { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; } /* 長い店名は2行まで */
+.draft-row .btn.small { padding: 6px 8px; flex-shrink: 0; }
